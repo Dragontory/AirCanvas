@@ -1,15 +1,20 @@
 import { Trash2 } from 'lucide-react';
+import { Fragment } from 'react';
 import { useEngineSnapshot } from '../../app/engineContext';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
-import { BRUSH_ORDER, BRUSH_PRESETS } from '../../engine/brushes';
 import { useEditorStore } from '../../state/editorStore';
-import { TOOL_ICONS, TOOL_SHORTCUT_IDS } from '../toolIcons';
+import { TOOL_GROUPS, TOOL_LABELS, toolUsesColor } from '../../state/tools';
+import { TOOL_ICONS, toolShortcutId } from '../toolIcons';
 import { ColorWell } from '../ui/ColorWell';
 import { IconButton } from '../ui/IconButton';
 import { Tooltip } from '../ui/Tooltip';
 
 const apple = isApplePlatform();
+
+function Divider() {
+  return <div className="my-1 h-px w-6 shrink-0 bg-line" aria-hidden="true" />;
+}
 
 export function ToolRail() {
   const tool = useEditorStore((state) => state.tool);
@@ -22,34 +27,39 @@ export function ToolRail() {
   return (
     <nav
       aria-label="Tools"
-      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel py-2"
+      className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-panel py-2"
     >
-      {BRUSH_ORDER.map((kind) => (
-        <IconButton
-          key={kind}
-          icon={TOOL_ICONS[kind]}
-          label={BRUSH_PRESETS[kind].label}
-          shortcut={shortcutLabel(TOOL_SHORTCUT_IDS[kind], apple)}
-          tooltipSide="right"
-          active={tool === kind}
-          onClick={() => {
-            selectTool(kind);
-          }}
-        />
+      {TOOL_GROUPS.map((group, groupIndex) => (
+        <Fragment key={group.join('-')}>
+          {groupIndex > 0 && <Divider />}
+          {group.map((id) => (
+            <IconButton
+              key={id}
+              icon={TOOL_ICONS[id]}
+              label={TOOL_LABELS[id]}
+              shortcut={shortcutLabel(toolShortcutId(id), apple)}
+              tooltipSide="right"
+              active={tool === id}
+              onClick={() => {
+                selectTool(id);
+              }}
+            />
+          ))}
+        </Fragment>
       ))}
 
-      <div className="my-1.5 h-px w-6 bg-line" aria-hidden="true" />
+      <Divider />
 
-      <Tooltip label="Brush color" side="right">
+      <Tooltip label="Ink color" side="right">
         <ColorWell
           color={color}
-          label="Brush color"
+          label="Ink color"
           onChange={setColor}
-          className="size-6 rounded-full"
+          className={toolUsesColor(tool) ? 'size-6 rounded-full' : 'size-6 rounded-full opacity-60'}
         />
       </Tooltip>
 
-      <div className="flex-1" />
+      <div className="min-h-2 flex-1" />
 
       <IconButton
         icon={Trash2}

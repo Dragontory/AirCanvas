@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngine, useEngineSnapshot } from '../../app/engineContext';
-import { BRUSH_PRESETS } from '../../engine/brushes';
-import { attachPointerDrawing, type PointerHover } from '../../input/pointerDrawing';
-import { CanvasRenderer } from '../../render/canvasRenderer';
+import { isApplePlatform } from '../../app/platform';
+import { attachCanvasInput, type PointerHover } from '../../input/canvasInput';
+import { CanvasRenderer, type ViewSource } from '../../render/canvasRenderer';
 import { observeCanvasSize } from '../../render/observeCanvasSize';
-import { selectStrokeStyle, useEditorStore } from '../../state/editorStore';
+import {
+  selectCanvasBackground,
+  selectEffectiveTool,
+  selectStrokeStyle,
+  useEditorStore,
+} from '../../state/editorStore';
 import { pointerReadout } from '../../state/pointerReadout';
+import { isBrushTool, toolUsesColor } from '../../state/tools';
+import { useViewStore, viewStore } from '../../state/viewStore';
+import { cx } from '../../utils/cx';
+
+const apple = isApplePlatform();
 
 function isCanvas2DSupported(): boolean {
   return document.createElement('canvas').getContext('2d') !== null;
@@ -24,11 +34,26 @@ function positionCursor(cursor: HTMLElement | null, hover: PointerHover | null):
   }
 }
 
+/** The renderer reads the view straight from the store and redraws only when it changes. */
+const viewSource: ViewSource = {
+  getView: () => viewStore.getState().transform,
+  subscribe: (listener) =>
+    viewStore.subscribe((state, previous) => {
+      if (state.transform !== previous.transform) {
+        listener();
+      }
+    }),
+};
+
 export function CanvasViewport() {
   const engine = useEngine();
   const { strokeCount, isDrawing } = useEngineSnapshot();
-  const tool = useEditorStore((state) => state.tool);
-  const brushSize = useEditorStore((state) => state.brushSettings[state.tool].size);
+  const tool = useEditorStore(selectEffectiveTool);
+  const brushSize = useEditorStore((state) =>
+    isBrushTool(state.tool) ? state.toolSettings[state.tool].size : 0,
+  );
+  const transparent = useEditorStore((state) => state.backgroundPreset === 'transparent');
+  const scale = useViewStore((state) => state.transform.scale);
   const [supported] = useState(isCanvas2DSupported);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -41,16 +66,35 @@ export function CanvasViewport() {
     if (!supported || container === null || canvas === null) {
       return;
     }
-    const renderer = new CanvasRenderer(canvas, engine);
+    const renderer = new CanvasRenderer(canvas, engine, viewSource);
+    renderer.setBackground(selectCanvasBackground(useEditorStore.getState()));
+    const stopBackgroundSync = useEditorStore.subscribe((state) => {
+      renderer.setBackground(selectCanvasBackground(state));
+    });
     const stopObserving = observeCanvasSize(container, (size) => {
+      viewStore.getState().setViewport({ width: size.cssWidth, height: size.cssHeight });
       renderer.resize(size);
     });
-    const detachPointer = attachPointerDrawing(canvas, {
+    const detachInput = attachCanvasInput(canvas, {
       engine,
-      // Read imperatively at stroke start so tool changes never re-attach listeners.
+      view: {
+        getView: () => viewStore.getState().transform,
+        panBy: (dx, dy) => {
+          viewStore.getState().panBy(dx, dy);
+        },
+        zoomBy: (factor, anchor) => {
+          viewStore.getState().zoomBy(factor, anchor);
+        },
+        rotateBy: (delta, anchor) => {
+          viewStore.getState().rotateBy(delta, anchor);
+        },
+      },
+      // Read imperatively at the start of each interaction so tool changes never re-attach.
+      getTool: () => selectEffectiveTool(useEditorStore.getState()),
       getStyle: () => selectStrokeStyle(useEditorStore.getState()),
+      getEraserMode: () => useEditorStore.getState().eraserMode,
       onStrokeCommitted: (stroke) => {
-        if (BRUSH_PRESETS[stroke.brush].paintsColor) {
+        if (stroke.brush !== 'eraser') {
           useEditorStore.getState().recordColorUse(stroke.color);
         }
       },
@@ -58,10 +102,17 @@ export function CanvasViewport() {
         positionCursor(cursorRef.current, hover);
         pointerReadout.set(hover === null ? null : hover.world);
       },
+      onMarqueeChange: (rect) => {
+        renderer.setMarquee(rect);
+      },
+      onHoverStrokeChange: (id) => {
+        renderer.setHoverStroke(id);
+      },
     });
     return () => {
-      detachPointer();
+      detachInput();
       stopObserving();
+      stopBackgroundSync();
       renderer.dispose();
       pointerReadout.set(null);
     };
@@ -75,24 +126,40 @@ export function CanvasViewport() {
     );
   }
 
+  // The brush outline shows the stroke's true on-screen size: world width × zoom.
+  const cursorDiameter = Math.max(brushSize * scale, 2);
+
   return (
-    <div ref={containerRef} className="canvas-surface relative h-full w-full overflow-hidden">
+    <div
+      ref={containerRef}
+      data-tool={tool}
+      className={cx(
+        'canvas-viewport relative h-full w-full overflow-hidden',
+        transparent ? 'checkerboard' : 'bg-surface',
+      )}
+    >
       <canvas
         ref={canvasRef}
         aria-label="Drawing canvas"
-        className="absolute inset-0 block h-full w-full cursor-none touch-none"
+        className="absolute inset-0 block h-full w-full touch-none"
       />
-      <div
-        ref={cursorRef}
-        className="brush-cursor"
-        data-tool={tool}
-        data-visible="false"
-        style={{ width: brushSize, height: brushSize }}
-        aria-hidden="true"
-      />
-      {strokeCount === 0 && !isDrawing && (
-        <div className="pointer-events-none absolute inset-0 flex animate-fade-in items-center justify-center">
+      {isBrushTool(tool) && (
+        <div
+          ref={cursorRef}
+          className="brush-cursor"
+          data-tool={tool}
+          data-visible="false"
+          style={{ width: cursorDiameter, height: cursorDiameter }}
+          aria-hidden="true"
+        />
+      )}
+      {strokeCount === 0 && !isDrawing && toolUsesColor(tool) && (
+        <div className="pointer-events-none absolute inset-0 flex animate-fade-in flex-col items-center justify-center gap-1.5">
           <p className="text-[13px] text-ink-3">Draw with your mouse, pen, or touch</p>
+          <p className="text-[11px] text-ink-3/70">
+            Scroll to pan · {apple ? '⌘' : 'Ctrl'} + scroll to zoom · {apple ? '⌥' : 'Alt'} + scroll
+            to rotate
+          </p>
         </div>
       )}
     </div>

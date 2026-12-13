@@ -1,10 +1,20 @@
+import { Minus, Plus, RotateCcw, Scan } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { useEngineSnapshot } from '../../app/engineContext';
-import { BRUSH_PRESETS } from '../../engine/brushes';
+import { useEngine, useEngineSnapshot } from '../../app/engineContext';
+import { isApplePlatform } from '../../app/platform';
+import { shortcutLabel } from '../../app/shortcuts';
+import { contentBounds } from '../../engine/geometry';
 import type { Vec2 } from '../../math/vec2';
 import { useEditorStore } from '../../state/editorStore';
 import { pointerReadout } from '../../state/pointerReadout';
+import { isStyledTool, TOOL_LABELS, toolUsesColor } from '../../state/tools';
+import { useViewStore, viewStore, ZOOM_STEP } from '../../state/viewStore';
+import { rotationInDegrees } from '../../view/viewTransform';
 import { TOOL_ICONS } from '../toolIcons';
+import { IconButton } from '../ui/IconButton';
+import { Tooltip } from '../ui/Tooltip';
+
+const apple = isApplePlatform();
 
 function formatPointer(position: Vec2 | null): string {
   return position === null
@@ -33,26 +43,30 @@ function plural(count: number, noun: string): string {
   return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-export function StatusBar() {
+function Separator() {
+  return <span className="h-3 w-px bg-line" aria-hidden="true" />;
+}
+
+function ToolSummary() {
   const tool = useEditorStore((state) => state.tool);
   const color = useEditorStore((state) => state.color);
-  const { size, opacity } = useEditorStore((state) => state.brushSettings[state.tool]);
-  const { strokeCount, pointCount } = useEngineSnapshot();
-  const preset = BRUSH_PRESETS[tool];
+  const settings = useEditorStore((state) =>
+    isStyledTool(state.tool) ? state.toolSettings[state.tool] : null,
+  );
   const ToolIcon = TOOL_ICONS[tool];
-
   return (
-    <footer
-      aria-label="Status"
-      className="flex h-7 shrink-0 items-center gap-4 border-t border-line bg-panel px-3 text-[11px] text-ink-3 tabular-nums"
-    >
+    <>
       <span className="flex items-center gap-1.5 text-ink-2">
         <ToolIcon size={12} strokeWidth={2} aria-hidden="true" />
-        {preset.label}
+        {TOOL_LABELS[tool]}
       </span>
-      <span>{size} px</span>
-      <span>{Math.round(opacity * 100)}%</span>
-      {preset.paintsColor && (
+      {settings !== null && (
+        <>
+          <span>{settings.size} px</span>
+          <span>{Math.round(settings.opacity * 100)}%</span>
+        </>
+      )}
+      {toolUsesColor(tool) && (
         <span className="flex items-center gap-1.5">
           <span
             className="size-2.5 rounded-full ring-1 ring-white/20"
@@ -62,11 +76,96 @@ export function StatusBar() {
           {color.toUpperCase()}
         </span>
       )}
-      <span className="h-3 w-px bg-line" aria-hidden="true" />
+    </>
+  );
+}
+
+/** Zoom and rotation readouts with their controls. */
+function ViewControls() {
+  const engine = useEngine();
+  const scale = useViewStore((state) => state.transform.scale);
+  const degrees = useViewStore((state) => rotationInDegrees(state.transform));
+  const percent = Math.round(scale * 100);
+  const view = viewStore.getState();
+
+  return (
+    <div className="flex items-center gap-0.5">
+      {degrees !== 0 && (
+        <Tooltip label="Reset rotation" side="top">
+          <button
+            type="button"
+            aria-label={`Rotation ${degrees}°, reset rotation`}
+            onClick={view.resetRotation}
+            className="mr-1 flex h-6 items-center gap-1 rounded-md px-1.5 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          >
+            <RotateCcw size={12} strokeWidth={2} aria-hidden="true" />
+            {degrees}°
+          </button>
+        </Tooltip>
+      )}
+      <IconButton
+        icon={Minus}
+        size="xs"
+        label="Zoom out"
+        shortcut={shortcutLabel('zoom-out', apple)}
+        tooltipSide="top"
+        onClick={() => {
+          view.zoomBy(1 / ZOOM_STEP);
+        }}
+      />
+      <Tooltip label="Reset zoom to 100%" side="top">
+        <button
+          type="button"
+          aria-label={`Zoom ${percent}%, reset zoom to 100%`}
+          onClick={() => {
+            view.zoomTo(1);
+          }}
+          className="h-6 min-w-[46px] rounded-md px-1 text-center text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+        >
+          {percent}%
+        </button>
+      </Tooltip>
+      <IconButton
+        icon={Plus}
+        size="xs"
+        label="Zoom in"
+        shortcut={shortcutLabel('zoom-in', apple)}
+        tooltipSide="top"
+        onClick={() => {
+          view.zoomBy(ZOOM_STEP);
+        }}
+      />
+      <IconButton
+        icon={Scan}
+        size="xs"
+        label="Zoom to fit"
+        shortcut={shortcutLabel('fit-view', apple)}
+        tooltipSide="top-end"
+        onClick={() => {
+          view.fitTo(contentBounds(engine.document.strokes));
+        }}
+      />
+    </div>
+  );
+}
+
+export function StatusBar() {
+  const { strokeCount, pointCount, selectionCount } = useEngineSnapshot();
+
+  return (
+    <footer
+      aria-label="Status"
+      className="flex h-7 shrink-0 items-center gap-4 border-t border-line bg-panel px-3 text-[11px] text-ink-3 tabular-nums"
+    >
+      <ToolSummary />
+      <Separator />
       <span>{plural(strokeCount, 'stroke')}</span>
       <span>{plural(pointCount, 'point')}</span>
+      {selectionCount > 0 && <span className="text-accent-strong">{selectionCount} selected</span>}
       <div className="flex-1" />
       <PointerReadout />
+      <Separator />
+      <ViewControls />
     </footer>
   );
 }

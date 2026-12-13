@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **1 of 11 — complete**, awaiting review                            |
-| Next iteration     | 2 — Canvas viewport and complete 2D toolset                        |
-| Approx. completion | ~9%                                                                |
+| Current iteration  | **2 of 11 — complete**, awaiting review                            |
+| Next iteration     | 3 — Camera pipeline and hand tracking                              |
+| Approx. completion | ~18%                                                               |
 | Last updated       | 2026-12-13                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -27,8 +27,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | #   | Iteration                                        | Status      |
 | --- | ------------------------------------------------ | ----------- |
 | 1   | Foundation: studio shell and pointer drawing     | ✅ Complete |
-| 2   | Canvas viewport and complete 2D toolset          | ⏳ Next     |
-| 3   | Camera pipeline and hand tracking                | Planned     |
+| 2   | Canvas viewport and complete 2D toolset          | ✅ Complete |
+| 3   | Camera pipeline and hand tracking                | ⏳ Next     |
 | 4   | Signal processing and stroke smoothing           | Planned     |
 | 5   | Gesture engine and hands-free drawing            | Planned     |
 | 6   | Radial menu and two-handed interaction           | Planned     |
@@ -60,21 +60,23 @@ that later input sources (hands) plug into without changes to the engine.
 - [x] 115 unit/integration tests; GitHub Actions CI (Ubuntu + Windows)
 - [x] README, `docs/architecture.md`, `docs/drawing-engine.md`, `docs/testing.md`
 
-## 2. Canvas viewport and complete 2D toolset
+## 2. Canvas viewport and complete 2D toolset ✅
 
 **Goal:** an infinite, transformable canvas and the rest of the 2D drawing tools.
 
-- [ ] Affine view transform (zoom, pan, rotate) with exact screen ↔ world mapping
-- [ ] Zoom to cursor (wheel / trackpad pinch), hand tool, Space-drag and middle-mouse panning
-- [ ] Canvas rotation, reset view, zoom indicator and controls in the status bar
-- [ ] Renderer cache strategy under view transforms (re-raster on settle, transform cached bitmap while moving)
-- [ ] Pencil / textured brush
-- [ ] Line, rectangle and ellipse tools (Shift to constrain)
-- [ ] Selection: click and marquee select, move, delete (hit-testing on stroke geometry)
-- [ ] Canvas background: dark, white, transparent, custom; grid style (dots, lines, none)
-- [ ] Highlighter blending that adapts to light vs dark backgrounds
-- [ ] Tests: matrix math and inverse round-trips, hit testing, shape generation, move commands
-- [ ] `docs/drawing-engine.md`: coordinate systems and view transform
+- [x] Similarity view transform (zoom, pan, rotate) stored as parameters, exact screen ↔ world mapping
+- [x] Zoom to cursor (Ctrl/⌘ + wheel, trackpad pinch), hand tool, Space-drag and middle-mouse panning
+- [x] Canvas rotation (Alt + wheel, `,`/`.` snapping to 15°), reset view, zoom to fit; zoom/rotation controls in the status bar
+- [x] Renderer cache under view transforms: adaptive policy (re-raster when cheap; otherwise transformed bitmap + settle re-raster)
+- [x] Pencil brush with deterministic, world-anchored grain texture
+- [x] Line, rectangle and ellipse tools (Shift to constrain, Alt from centre), exact shape rendering
+- [x] Selection: click, Shift-click, marquee (rotation-aware), hover highlight, drag to move, nudge, delete, select all
+- [x] Stroke eraser mode (deletes whole strokes) alongside the pixel eraser
+- [x] Canvas background: dark, light, transparent, custom; grid style (dots, lines, none) with zoom-adaptive spacing
+- [x] Highlighter blending that adapts to light vs dark backgrounds (`multiply` / `screen`)
+- [x] Tests: matrix and similarity round-trips, view drift/reversibility, hit testing, shapes, batch document ops,
+      move/delete commands, renderer policy, input sessions, UI integration (247 tests)
+- [x] `docs/drawing-engine.md`: coordinate systems, view transform, geometry, rendering pipeline
 
 ## 3. Camera pipeline and hand tracking
 
@@ -179,3 +181,7 @@ that later input sources (hands) plug into without changes to the engine.
 | 2026-12-13 | TypeScript 6.0 rather than 7.0                                           | `typescript-eslint` 8.75 supports `typescript <6.1`                             |
 | 2026-12-13 | Document data in a framework-free engine; UI state in Zustand            | High-frequency input never triggers React renders                               |
 | 2026-12-13 | Eraser is a vector stroke composited with `destination-out`              | Keeps erasing replayable and undoable without rasterising the document          |
+| 2026-12-13 | View stored as similarity parameters, not a matrix                       | No accumulated shear/drift; exact inverse; readable zoom and angle              |
+| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged     |
+| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones         |
+| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                             |

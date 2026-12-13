@@ -123,7 +123,7 @@ describe('DrawingEngine', () => {
   it('notifies live listeners for every accepted sample only', () => {
     const engine = createEngine();
     const live = vi.fn();
-    engine.onLiveStrokeChange(live);
+    engine.onLiveChange(live);
     engine.beginStroke(PEN_STYLE, point(0, 0), 1000); // 1
     engine.addPoint(point(0.2, 0)); // decimated: no notification
     engine.addPoint(point(3, 0)); // 2

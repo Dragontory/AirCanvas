@@ -1,12 +1,20 @@
-import type { BrushKind } from '../engine/types';
+import type { ToolId } from '../state/tools';
 
 export type ShortcutAction =
-  | { readonly type: 'select-tool'; readonly tool: BrushKind }
+  | { readonly type: 'select-tool'; readonly tool: ToolId }
+  | { readonly type: 'hold-hand' }
   | { readonly type: 'brush-size'; readonly direction: 1 | -1 }
   | { readonly type: 'undo' }
   | { readonly type: 'redo' }
   | { readonly type: 'clear-canvas' }
-  | { readonly type: 'cancel-stroke' }
+  | { readonly type: 'cancel' }
+  | { readonly type: 'delete-selection' }
+  | { readonly type: 'select-all' }
+  | { readonly type: 'nudge'; readonly dx: number; readonly dy: number }
+  | { readonly type: 'zoom'; readonly direction: 1 | -1 }
+  | { readonly type: 'reset-view' }
+  | { readonly type: 'fit-view' }
+  | { readonly type: 'rotate-view'; readonly direction: 1 | -1 }
   | { readonly type: 'toggle-fullscreen' }
   | { readonly type: 'toggle-inspector' }
   | { readonly type: 'show-shortcuts' };
@@ -17,6 +25,11 @@ export type ShortcutAction =
  */
 export interface KeyChord {
   readonly key: string;
+  /**
+   * Physical key (`KeyboardEvent.code`), matched instead of `key` when present. Needed for
+   * Shift + digit, whose `key` is a layout-dependent symbol (`!` on US layouts).
+   */
+  readonly code?: string;
   readonly mod?: boolean;
   readonly shift?: boolean;
   /** For symbols such as `?` whose Shift state depends on the keyboard layout. */
@@ -25,9 +38,21 @@ export interface KeyChord {
 
 export type ShortcutGroup = 'Tools' | 'Edit' | 'View';
 
+/** The fields of `KeyboardEvent` that shortcut matching depends on. */
+export interface KeyInput {
+  readonly key: string;
+  readonly code?: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly repeat?: boolean;
+}
+
 export interface ShortcutBinding {
   readonly id: string;
-  readonly action: ShortcutAction;
+  /** A fixed action, or one derived from the key event (e.g. arrow direction and Shift). */
+  readonly action: ShortcutAction | ((input: KeyInput) => ShortcutAction);
   readonly chords: readonly KeyChord[];
   readonly description: string;
   readonly group: ShortcutGroup;
@@ -35,41 +60,54 @@ export interface ShortcutBinding {
   readonly repeatable?: boolean;
 }
 
+const NUDGE_DIRECTIONS: Readonly<Record<string, readonly [number, number]>> = {
+  arrowleft: [-1, 0],
+  arrowright: [1, 0],
+  arrowup: [0, -1],
+  arrowdown: [0, 1],
+};
+
+/** Arrow keys move the selection 1 unit, or 10 with Shift. */
+function nudgeAction(input: KeyInput): ShortcutAction {
+  const [x, y] = NUDGE_DIRECTIONS[input.key.toLowerCase()] ?? [0, 0];
+  const step = input.shiftKey ? 10 : 1;
+  return { type: 'nudge', dx: x * step, dy: y * step };
+}
+
+function toolBinding(tool: ToolId, key: string, description: string): ShortcutBinding {
+  return {
+    id: `tool-${tool}`,
+    action: { type: 'select-tool', tool },
+    chords: [{ key }],
+    description,
+    group: 'Tools',
+  };
+}
+
 /** Single source of truth for keyboard shortcuts: used for dispatch, tooltips and the help dialog. */
 export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
+  toolBinding('select', 'v', 'Select'),
+  toolBinding('hand', 'h', 'Hand (pan)'),
   {
-    id: 'tool-pen',
-    action: { type: 'select-tool', tool: 'pen' },
-    chords: [{ key: 'p' }],
-    description: 'Pen',
+    id: 'hold-hand',
+    action: { type: 'hold-hand' },
+    chords: [{ key: ' ' }],
+    description: 'Hold to pan with any tool',
     group: 'Tools',
   },
-  {
-    id: 'tool-marker',
-    action: { type: 'select-tool', tool: 'marker' },
-    chords: [{ key: 'm' }],
-    description: 'Marker',
-    group: 'Tools',
-  },
-  {
-    id: 'tool-highlighter',
-    action: { type: 'select-tool', tool: 'highlighter' },
-    chords: [{ key: 'i' }],
-    description: 'Highlighter',
-    group: 'Tools',
-  },
-  {
-    id: 'tool-eraser',
-    action: { type: 'select-tool', tool: 'eraser' },
-    chords: [{ key: 'e' }],
-    description: 'Eraser',
-    group: 'Tools',
-  },
+  toolBinding('pen', 'p', 'Pen'),
+  toolBinding('pencil', 'n', 'Pencil'),
+  toolBinding('marker', 'm', 'Marker'),
+  toolBinding('highlighter', 'i', 'Highlighter'),
+  toolBinding('eraser', 'e', 'Eraser'),
+  toolBinding('line', 'l', 'Line'),
+  toolBinding('rectangle', 'r', 'Rectangle'),
+  toolBinding('ellipse', 'o', 'Ellipse'),
   {
     id: 'size-down',
     action: { type: 'brush-size', direction: -1 },
     chords: [{ key: '[' }],
-    description: 'Decrease brush size',
+    description: 'Decrease size',
     group: 'Tools',
     repeatable: true,
   },
@@ -77,7 +115,7 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     id: 'size-up',
     action: { type: 'brush-size', direction: 1 },
     chords: [{ key: ']' }],
-    description: 'Increase brush size',
+    description: 'Increase size',
     group: 'Tools',
     repeatable: true,
   },
@@ -101,6 +139,33 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     repeatable: true,
   },
   {
+    id: 'select-all',
+    action: { type: 'select-all' },
+    chords: [{ key: 'a', mod: true }],
+    description: 'Select all',
+    group: 'Edit',
+  },
+  {
+    id: 'delete-selection',
+    action: { type: 'delete-selection' },
+    chords: [{ key: 'delete' }, { key: 'backspace' }],
+    description: 'Delete selection',
+    group: 'Edit',
+  },
+  {
+    id: 'nudge',
+    action: nudgeAction,
+    chords: [
+      { key: 'arrowleft', anyShift: true },
+      { key: 'arrowright', anyShift: true },
+      { key: 'arrowup', anyShift: true },
+      { key: 'arrowdown', anyShift: true },
+    ],
+    description: 'Nudge selection (Shift: 10 units)',
+    group: 'Edit',
+    repeatable: true,
+  },
+  {
     id: 'clear-canvas',
     action: { type: 'clear-canvas' },
     chords: [
@@ -111,11 +176,63 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     group: 'Edit',
   },
   {
-    id: 'cancel-stroke',
-    action: { type: 'cancel-stroke' },
+    id: 'cancel',
+    action: { type: 'cancel' },
     chords: [{ key: 'escape' }],
-    description: 'Cancel the stroke being drawn',
+    description: 'Cancel current action or deselect',
     group: 'Edit',
+  },
+  {
+    id: 'zoom-in',
+    action: { type: 'zoom', direction: 1 },
+    chords: [
+      { key: '=', mod: true, anyShift: true },
+      { key: '+', mod: true, anyShift: true },
+    ],
+    description: 'Zoom in',
+    group: 'View',
+    repeatable: true,
+  },
+  {
+    id: 'zoom-out',
+    action: { type: 'zoom', direction: -1 },
+    chords: [
+      { key: '-', mod: true, anyShift: true },
+      { key: '_', mod: true, anyShift: true },
+    ],
+    description: 'Zoom out',
+    group: 'View',
+    repeatable: true,
+  },
+  {
+    id: 'reset-view',
+    action: { type: 'reset-view' },
+    chords: [{ key: '0', mod: true }],
+    description: 'Reset view (100%, no rotation)',
+    group: 'View',
+  },
+  {
+    id: 'fit-view',
+    action: { type: 'fit-view' },
+    chords: [{ key: '1', code: 'Digit1', shift: true }],
+    description: 'Zoom to fit drawing',
+    group: 'View',
+  },
+  {
+    id: 'rotate-left',
+    action: { type: 'rotate-view', direction: -1 },
+    chords: [{ key: ',' }],
+    description: 'Rotate canvas 15° counter-clockwise',
+    group: 'View',
+    repeatable: true,
+  },
+  {
+    id: 'rotate-right',
+    action: { type: 'rotate-view', direction: 1 },
+    chords: [{ key: '.' }],
+    description: 'Rotate canvas 15° clockwise',
+    group: 'View',
+    repeatable: true,
   },
   {
     id: 'toggle-fullscreen',
@@ -140,18 +257,13 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
   },
 ];
 
-/** The fields of `KeyboardEvent` that shortcut matching depends on. */
-export interface KeyInput {
-  readonly key: string;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly repeat?: boolean;
-}
-
 export function chordMatches(chord: KeyChord, input: KeyInput): boolean {
-  if (input.altKey || input.key.toLowerCase() !== chord.key) {
+  if (input.altKey) {
+    return false;
+  }
+  const keyMatches =
+    chord.code !== undefined ? input.code === chord.code : input.key.toLowerCase() === chord.key;
+  if (!keyMatches) {
     return false;
   }
   if ((input.ctrlKey || input.metaKey) !== (chord.mod ?? false)) {
@@ -164,16 +276,24 @@ export function chordMatches(chord: KeyChord, input: KeyInput): boolean {
 export function resolveShortcut(input: KeyInput): ShortcutAction | null {
   for (const binding of SHORTCUT_BINDINGS) {
     if (binding.chords.some((chord) => chordMatches(chord, input))) {
-      return input.repeat === true && binding.repeatable !== true ? null : binding.action;
+      if (input.repeat === true && binding.repeatable !== true) {
+        return null;
+      }
+      return typeof binding.action === 'function' ? binding.action(input) : binding.action;
     }
   }
   return null;
 }
 
 const KEY_LABELS: Readonly<Record<string, { mac: string; other: string }>> = {
+  ' ': { mac: 'Space', other: 'Space' },
   delete: { mac: 'Del', other: 'Del' },
   backspace: { mac: '⌫', other: 'Backspace' },
   escape: { mac: 'Esc', other: 'Esc' },
+  arrowleft: { mac: '←', other: '←' },
+  arrowright: { mac: '→', other: '→' },
+  arrowup: { mac: '↑', other: '↑' },
+  arrowdown: { mac: '↓', other: '↓' },
 };
 
 /** Human-readable key labels for a chord, e.g. `['Ctrl', 'Shift', 'Z']` or `['⌘', '⇧', 'Z']`. */

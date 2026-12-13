@@ -59,11 +59,12 @@ flowchart LR
     subgraph Main["Main thread"]
       direction TB
       UI["React UI<br/>(chrome, panels, dialogs)"]
-      Store["Zustand editor store<br/>(tool, colour, panels)"]
-      Pointer["Pointer input<br/>mouse · pen · touch"]
+      Store["Zustand editor store<br/>(tool, colour, canvas, panels)"]
+      View["View store<br/>(zoom · pan · rotation)"]
+      Pointer["Pointer + wheel input<br/>mouse · pen · touch"]
       Hands["Hand input (planned)<br/>filters → gestures → actions"]
-      Engine["Drawing engine<br/>document · commands · history"]
-      Renderer["Canvas renderer<br/>baked cache + live stroke"]
+      Engine["Drawing engine<br/>document · commands · history · selection"]
+      Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
     end
     subgraph Worker["Web Worker (planned)"]
       Tracker["MediaPipe Hand Landmarker<br/>WASM + WebGL"]
@@ -78,6 +79,9 @@ flowchart LR
   Tracker -- "landmarks" --> Hands
   Store --> Pointer
   Store --> UI
+  Pointer --> View
+  View --> Renderer
+  View --> UI
   Engine -- "discrete snapshots" --> UI
   Engine -- "change events" --> Renderer
   Engine <--> Storage
@@ -87,13 +91,16 @@ flowchart LR
 
 ```
 src/
-  math/        Pure geometry and numeric helpers. Depends on nothing.
-  engine/      Drawing data model, brushes, commands, undo history, engine facade.
-               Depends only on math/. No DOM access, no React.
-  render/      Canvas 2D rendering, path construction, backing-store sizing.
-               Depends on engine/ and math/. No React.
-  input/       Adapters that turn device input into engine calls (pointer today; hands later).
-  state/       Zustand store for UI-level editor state, plus tiny observables.
+  math/        Pure geometry: vectors, affine matrices, similarity transforms, bounds, polygons,
+               seeded PRNG. Depends on nothing.
+  view/        Pure view-transform operations (zoom/rotate at anchor, fit, grid spacing).
+  engine/      Drawing data model, brushes, shapes, hit testing, commands, undo history,
+               selection, engine facade. Depends only on math/. No DOM access, no React.
+  render/      Canvas 2D rendering: background/grid, stroke and shape paths, pencil texture,
+               cache policy, overlays, backing-store sizing. No React.
+  input/       Adapters that turn device input into engine and view calls (pointer and wheel
+               today; hands later).
+  state/       Zustand stores for UI-level editor state and the view, tool model, observables.
   hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, unload).
   app/         Composition root: App, engine context, keyboard shortcut table.
   components/  React components, grouped by region (layout, canvas, inspector, dialogs, ui).
@@ -103,27 +110,34 @@ src/
 
 Dependency rules:
 
-- `math` ← `engine` ← `render` / `input` ← `components` ← `app`. Arrows never point the other way.
+- `math` ← `view` / `engine` ← `render` / `input` ← `components` ← `app`. Arrows never point the
+  other way. (`render` and `input` import a few _types_ from `state`, such as the tool and
+  background descriptors, but no store instances; the canvas component wires the stores in.)
 - `engine/` and `render/` never import React, so they can be unit-tested directly and reused
   by the 3D renderer and the replay engine later.
-- Input adapters call the engine's public API (`beginStroke`, `addPoint`, `endStroke`,
-  `cancelStroke`). They never mutate the document. Hand input will plug in at the same seam.
+- Input adapters call the engine's public API (`beginStroke`, `addPoint`, `beginShape`,
+  `setSelection`, `beginMove`, …) and a small `ViewController` interface (`panBy`, `zoomBy`,
+  `rotateBy`). They never mutate the document directly. Hand input will plug in at the same seams,
+  and two-handed zoom/rotate (iteration 6) will drive the same view operations.
 
 ## 5. State ownership
 
-| State                                             | Owner            | Why                                                             |
-| ------------------------------------------------- | ---------------- | --------------------------------------------------------------- |
-| Strokes, undo/redo history, in-progress stroke    | `DrawingEngine`  | High-volume data; must not cause React renders                  |
-| Tool, colour, per-brush settings, panels, dialogs | Zustand store    | UI state shared across components; selector-based subscriptions |
-| Pointer position readout                          | `pointerReadout` | Updated at input rate; written straight to the DOM              |
-| Canvas pixels                                     | `CanvasRenderer` | Imperative, cached, driven by engine events                     |
+| State                                                            | Owner            | Why                                                               |
+| ---------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------- |
+| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`  | High-volume data; must not cause React renders                    |
+| View transform (zoom, pan, rotation), viewport size              | `viewStore`      | Changes at input rate; renderer reads it imperatively             |
+| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`    | UI state shared across components; selector-based subscriptions   |
+| Pointer position readout                                         | `pointerReadout` | Updated at input rate; written straight to the DOM                |
+| Canvas pixels                                                    | `CanvasRenderer` | Imperative, cached, driven by engine, view and background changes |
 
 The engine exposes two notification channels on purpose:
 
 - `subscribe` / `getSnapshot` fire on **discrete** changes (stroke committed, undo, begin/end) and
   feed React through `useSyncExternalStore`. Snapshots are reference-stable between changes.
-- `onLiveStrokeChange` fires for **every accepted sample**. Only the renderer listens, so a stroke of
-  thousands of samples updates React only when it begins and when it is committed.
+- `onLiveChange` fires for **every visual change that is not (yet) a document change**: accepted
+  samples, shape updates, move offsets, stroke-eraser marks, selection changes. Only the renderer
+  listens, so a stroke of thousands of samples updates React only when it begins and when it is
+  committed.
 - Operations that touch both the document and the history (commit, undo, redo, clear) are batched,
   so subscribers receive exactly one consistent snapshot per operation. Unit tests enforce both
   properties.
@@ -132,10 +146,15 @@ The engine exposes two notification channels on purpose:
 
 See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 
-1. Committed strokes live in an offscreen **bake** canvas. A new stroke is rasterised onto it once.
-2. The visible canvas is recomposed only when something changed: `drawImage(bake)` plus the live
-   stroke, scheduled with `requestAnimationFrame` (at most one frame per display refresh, zero when idle).
-3. Structural edits (undo, clear) invalidate the bake, which is rebuilt lazily on the next frame.
+1. Committed strokes live in an offscreen **bake** canvas, rasterised for a particular view. A new
+   stroke is rasterised onto it once.
+2. The visible canvas is recomposed only when something changed: background and grid, the bake
+   (through `D·V_now·(D·V_bake)⁻¹` if the view moved), transient previews, the live stroke and
+   overlays, scheduled with `requestAnimationFrame` (at most one frame per display refresh, zero
+   when idle).
+3. Structural edits (undo, delete, move, clear) invalidate the bake, which is rebuilt lazily.
+4. View changes either rebuild the bake immediately (when the last rebuild took ≤ 6 ms) or reuse the
+   transformed bitmap and rebuild once the view settles (an adaptive policy with measured cost).
 
 ## 7. Real-time pipeline for hand tracking (planned, iteration 3)
 

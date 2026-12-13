@@ -1,3 +1,5 @@
+import { boxCorners } from '../engine/shapes';
+import type { ShapeDescriptor } from '../engine/types';
 import type { Vec2 } from '../math/vec2';
 
 /** The subset of the Canvas path API shared by `CanvasRenderingContext2D` and `Path2D`. */
@@ -5,6 +7,20 @@ export interface PathSink {
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
   quadraticCurveTo(cpx: number, cpy: number, x: number, y: number): void;
+}
+
+/** Path API needed to trace exact shapes. */
+export interface ShapePathSink extends PathSink {
+  closePath(): void;
+  ellipse(
+    x: number,
+    y: number,
+    radiusX: number,
+    radiusY: number,
+    rotation: number,
+    startAngle: number,
+    endAngle: number,
+  ): void;
 }
 
 /**
@@ -41,4 +57,32 @@ export function traceSmoothPath(sink: PathSink, points: readonly Vec2[]): void {
   }
   const last = points[count - 1]!;
   sink.lineTo(last.x, last.y);
+}
+
+/** Traces a shape exactly (true ellipse arcs, sharp rectangle corners). */
+export function traceShape(sink: ShapePathSink, shape: ShapeDescriptor): void {
+  if (shape.kind === 'line') {
+    sink.moveTo(shape.start.x, shape.start.y);
+    sink.lineTo(shape.end.x, shape.end.y);
+    return;
+  }
+  if (shape.kind === 'rectangle') {
+    const [first, ...rest] = boxCorners(shape);
+    sink.moveTo(first!.x, first!.y);
+    for (const corner of rest) {
+      sink.lineTo(corner.x, corner.y);
+    }
+    sink.closePath();
+    return;
+  }
+  sink.ellipse(
+    shape.center.x,
+    shape.center.y,
+    Math.max(0, shape.halfWidth),
+    Math.max(0, shape.halfHeight),
+    shape.rotation,
+    0,
+    Math.PI * 2,
+  );
+  sink.closePath();
 }

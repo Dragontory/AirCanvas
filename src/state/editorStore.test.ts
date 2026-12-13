@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  BACKGROUND_COLORS,
   DEFAULT_DRAWING_NAME,
   MAX_DRAWING_NAME_LENGTH,
   MAX_RECENT_COLORS,
   pushRecentColor,
   resetEditorStore,
   sanitizeDrawingName,
+  selectCanvasBackground,
+  selectEffectiveTool,
   selectStrokeStyle,
   useEditorStore,
 } from './editorStore';
@@ -17,21 +20,33 @@ describe('editor store', () => {
     resetEditorStore();
   });
 
-  it('remembers size and opacity separately for each brush', () => {
-    store().setBrushSize(20);
+  it('remembers size and opacity separately for each tool', () => {
+    store().setToolSize(20);
     store().selectTool('eraser');
-    store().setBrushSize(80);
-    store().setBrushOpacity(0.5);
+    store().setToolSize(80);
+    store().setToolOpacity(0.5);
+    store().selectTool('rectangle');
+    store().setToolSize(9);
     store().selectTool('pen');
-    expect(store().brushSettings.pen).toEqual({ size: 20, opacity: 1 });
-    expect(store().brushSettings.eraser).toEqual({ size: 80, opacity: 0.5 });
+    expect(store().toolSettings.pen).toEqual({ size: 20, opacity: 1 });
+    expect(store().toolSettings.eraser).toEqual({ size: 80, opacity: 0.5 });
+    expect(store().toolSettings.rectangle.size).toBe(9);
+    expect(store().toolSettings.ellipse.size).toBe(4);
   });
 
-  it('clamps sizes to the active brush range', () => {
-    store().setBrushSize(10_000);
-    expect(store().brushSettings.pen.size).toBe(48);
-    store().stepBrushSize(-1);
-    expect(store().brushSettings.pen.size).toBeLessThan(48);
+  it('clamps sizes to the active tool range', () => {
+    store().setToolSize(10_000);
+    expect(store().toolSettings.pen.size).toBe(48);
+    store().stepToolSize(-1);
+    expect(store().toolSettings.pen.size).toBeLessThan(48);
+  });
+
+  it('ignores size changes for tools without stroke settings', () => {
+    store().selectTool('select');
+    const before = store().toolSettings;
+    store().setToolSize(30);
+    store().stepToolSize(1);
+    expect(store().toolSettings).toBe(before);
   });
 
   it('accepts only valid colours and normalises them', () => {
@@ -52,9 +67,52 @@ describe('editor store', () => {
     });
   });
 
+  it('draws shapes with the pen brush and the shape tool settings', () => {
+    store().selectTool('ellipse');
+    store().setToolSize(7);
+    expect(selectStrokeStyle(store())).toMatchObject({ brush: 'pen', width: 7, opacity: 1 });
+  });
+
+  it('has no stroke style for the select and hand tools', () => {
+    store().selectTool('select');
+    expect(selectStrokeStyle(store())).toBeNull();
+    store().selectTool('hand');
+    expect(selectStrokeStyle(store())).toBeNull();
+  });
+
+  it('overrides the tool with the hand while Space is held', () => {
+    store().selectTool('marker');
+    store().setPanOverride(true);
+    expect(selectEffectiveTool(store())).toBe('hand');
+    expect(store().tool).toBe('marker');
+    store().setPanOverride(false);
+    expect(selectEffectiveTool(store())).toBe('marker');
+  });
+
+  it('derives the canvas background from the preset and grid', () => {
+    expect(selectCanvasBackground(store())).toEqual({
+      color: BACKGROUND_COLORS.dark,
+      grid: 'dots',
+    });
+    store().setBackgroundPreset('transparent');
+    store().setGrid('lines');
+    expect(selectCanvasBackground(store())).toEqual({ color: null, grid: 'lines' });
+  });
+
+  it('selects the custom background when a valid colour is picked', () => {
+    store().setCustomBackground('#123456');
+    expect(store().backgroundPreset).toBe('custom');
+    expect(selectCanvasBackground(store()).color).toBe('#123456');
+    store().setBackgroundPreset('light');
+    store().setCustomBackground('nope');
+    expect(store().backgroundPreset).toBe('light');
+  });
+
   it('tracks dialog visibility and the inspector toggle', () => {
+    store().setPanOverride(true);
     store().showDialog('shortcuts');
     expect(store().openDialog).toBe('shortcuts');
+    expect(store().panOverride).toBe(false);
     store().closeDialog();
     expect(store().openDialog).toBeNull();
     store().toggleInspector();

@@ -11,7 +11,7 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   /** When defined, the button is a toggle and exposes `aria-pressed`. */
   readonly active?: boolean;
   readonly tooltipSide?: TooltipSide;
-  readonly size?: 'sm' | 'md';
+  readonly size?: 'xs' | 'sm' | 'md';
 }
 
 export function IconButton({
@@ -33,7 +33,7 @@ export function IconButton({
         className={cx(
           'inline-flex items-center justify-center rounded-lg transition-colors duration-100',
           'disabled:pointer-events-none disabled:opacity-35',
-          size === 'md' ? 'size-9' : 'size-8',
+          size === 'md' ? 'size-9' : size === 'sm' ? 'size-8' : 'size-6 rounded-md',
           active === true
             ? 'bg-accent-soft text-accent-strong'
             : 'text-ink-2 hover:bg-hover hover:text-ink active:bg-pressed',
@@ -41,7 +41,11 @@ export function IconButton({
         )}
         {...buttonProps}
       >
-        <Icon size={size === 'md' ? 18 : 16} strokeWidth={1.75} aria-hidden="true" />
+        <Icon
+          size={size === 'md' ? 18 : size === 'sm' ? 16 : 14}
+          strokeWidth={size === 'xs' ? 2 : 1.75}
+          aria-hidden="true"
+        />
       </button>
     </Tooltip>
   );

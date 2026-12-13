@@ -1,37 +1,56 @@
 import { create } from 'zustand';
-import {
-  BRUSH_PRESETS,
-  clampBrushSize,
-  clampOpacity,
-  stepBrushSize as computeSteppedSize,
-} from '../engine/brushes';
-import type { BrushKind, StrokeStyle } from '../engine/types';
+import { clampOpacity, clampSize, stepSize } from '../engine/brushes';
+import type { StrokeStyle } from '../engine/types';
+import type { CanvasBackground, GridStyle } from '../render/background';
 import { normalizeHexColor } from '../utils/color';
 import { DEFAULT_COLOR } from './palette';
+import {
+  isBrushTool,
+  isStyledTool,
+  presetForTool,
+  STYLED_TOOLS,
+  type EraserMode,
+  type StyledToolId,
+  type ToolId,
+} from './tools';
 
 export type DialogId = 'clear-canvas' | 'shortcuts';
 
-export interface BrushSettings {
+export interface ToolSettings {
   readonly size: number;
   readonly opacity: number;
 }
+
+export type BackgroundPreset = 'dark' | 'light' | 'transparent' | 'custom';
+
+export const BACKGROUND_COLORS: Readonly<Record<'dark' | 'light', string>> = {
+  dark: '#16171b',
+  light: '#f7f7f4',
+};
 
 export const MAX_RECENT_COLORS = 8;
 export const DEFAULT_DRAWING_NAME = 'Untitled drawing';
 export const MAX_DRAWING_NAME_LENGTH = 80;
 
 /**
- * UI-level editor state: the active tool and its settings, plus panel/dialog visibility.
+ * UI-level editor state: the active tool and its settings, canvas appearance, plus panel/dialog
+ * visibility.
  *
- * Document data (strokes, history) deliberately lives in `DrawingEngine`, not here. Keeping
- * high-volume drawing data out of React state means a stroke with thousands of samples never
- * triggers a React render.
+ * Document data (strokes, history, selection) deliberately lives in `DrawingEngine`, and the
+ * view transform in `viewStore`. Keeping high-volume data out of React state means a stroke with
+ * thousands of samples, or a 120 Hz pan, never triggers a React render of the editor.
  */
 export interface EditorState {
-  readonly tool: BrushKind;
+  readonly tool: ToolId;
+  /** True while Space is held: the hand tool temporarily overrides the selected tool. */
+  readonly panOverride: boolean;
   readonly color: string;
-  /** Each brush remembers its own size and opacity, like most professional drawing tools. */
-  readonly brushSettings: Readonly<Record<BrushKind, BrushSettings>>;
+  /** Each styled tool remembers its own size and opacity, like most professional drawing tools. */
+  readonly toolSettings: Readonly<Record<StyledToolId, ToolSettings>>;
+  readonly eraserMode: EraserMode;
+  readonly backgroundPreset: BackgroundPreset;
+  readonly customBackground: string;
+  readonly grid: GridStyle;
   readonly recentColors: readonly string[];
   readonly drawingName: string;
   readonly inspectorOpen: boolean;
@@ -40,12 +59,19 @@ export interface EditorState {
 
 /** Actions are closures over the store, so they are typed as properties and safe to detach. */
 export interface EditorActions {
-  readonly selectTool: (tool: BrushKind) => void;
+  readonly selectTool: (tool: ToolId) => void;
+  readonly setPanOverride: (active: boolean) => void;
   /** Ignores values that are not valid hex colours. */
   readonly setColor: (color: string) => void;
-  readonly setBrushSize: (size: number) => void;
-  readonly setBrushOpacity: (opacity: number) => void;
-  readonly stepBrushSize: (direction: 1 | -1) => void;
+  /** Size/opacity of the active tool; ignored for tools without stroke settings. */
+  readonly setToolSize: (size: number) => void;
+  readonly setToolOpacity: (opacity: number) => void;
+  readonly stepToolSize: (direction: 1 | -1) => void;
+  readonly setEraserMode: (mode: EraserMode) => void;
+  readonly setBackgroundPreset: (preset: BackgroundPreset) => void;
+  /** Sets and selects a custom background colour. */
+  readonly setCustomBackground: (color: string) => void;
+  readonly setGrid: (grid: GridStyle) => void;
   readonly recordColorUse: (color: string) => void;
   readonly renameDrawing: (name: string) => void;
   readonly toggleInspector: () => void;
@@ -56,16 +82,21 @@ export interface EditorActions {
 export type EditorStore = EditorState & EditorActions;
 
 export function createInitialEditorState(): EditorState {
-  const brushSettings = Object.fromEntries(
-    Object.values(BRUSH_PRESETS).map((preset) => [
-      preset.kind,
-      { size: preset.defaultSize, opacity: preset.defaultOpacity },
-    ]),
-  ) as Record<BrushKind, BrushSettings>;
+  const toolSettings = Object.fromEntries(
+    STYLED_TOOLS.map((tool) => {
+      const preset = presetForTool(tool);
+      return [tool, { size: preset.defaultSize, opacity: preset.defaultOpacity }];
+    }),
+  ) as Record<StyledToolId, ToolSettings>;
   return {
     tool: 'pen',
+    panOverride: false,
     color: DEFAULT_COLOR,
-    brushSettings,
+    toolSettings,
+    eraserMode: 'pixel',
+    backgroundPreset: 'dark',
+    customBackground: '#24304a',
+    grid: 'dots',
     recentColors: [],
     drawingName: DEFAULT_DRAWING_NAME,
     inspectorOpen: true,
@@ -91,20 +122,50 @@ export function sanitizeDrawingName(name: string): string {
   return cleaned.length > 0 ? cleaned : DEFAULT_DRAWING_NAME;
 }
 
-/** The style a stroke started right now would use. */
-export function selectStrokeStyle(state: EditorState): StrokeStyle {
-  const settings = state.brushSettings[state.tool];
-  return { brush: state.tool, color: state.color, width: settings.size, opacity: settings.opacity };
+/** The tool pointer input currently acts as (the hand while Space is held). */
+export function selectEffectiveTool(state: EditorState): ToolId {
+  return state.panOverride ? 'hand' : state.tool;
+}
+
+/**
+ * The style a stroke started right now would use, or `null` if the active tool does not draw.
+ * Shapes are drawn with the pen brush using the shape tool's own size and opacity.
+ */
+export function selectStrokeStyle(state: EditorState): StrokeStyle | null {
+  const tool = state.tool;
+  if (!isStyledTool(tool)) {
+    return null;
+  }
+  const settings = state.toolSettings[tool];
+  return {
+    brush: isBrushTool(tool) ? tool : 'pen',
+    color: state.color,
+    width: settings.size,
+    opacity: settings.opacity,
+  };
+}
+
+export function selectCanvasBackground(
+  state: Pick<EditorState, 'backgroundPreset' | 'customBackground' | 'grid'>,
+): CanvasBackground {
+  const color =
+    state.backgroundPreset === 'transparent'
+      ? null
+      : state.backgroundPreset === 'custom'
+        ? state.customBackground
+        : BACKGROUND_COLORS[state.backgroundPreset];
+  return { color, grid: state.grid };
 }
 
 export const useEditorStore = create<EditorStore>()((set, get) => {
-  const updateActiveBrush = (update: Partial<BrushSettings>): void => {
-    set((state) => ({
-      brushSettings: {
-        ...state.brushSettings,
-        [state.tool]: { ...state.brushSettings[state.tool], ...update },
-      },
-    }));
+  const updateActiveTool = (
+    update: (tool: StyledToolId, current: ToolSettings) => ToolSettings,
+  ) => {
+    const { tool, toolSettings } = get();
+    if (!isStyledTool(tool)) {
+      return;
+    }
+    set({ toolSettings: { ...toolSettings, [tool]: update(tool, toolSettings[tool]) } });
   };
 
   return {
@@ -112,21 +173,46 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     selectTool: (tool) => {
       set({ tool });
     },
+    setPanOverride: (active) => {
+      if (get().panOverride !== active) {
+        set({ panOverride: active });
+      }
+    },
     setColor: (color) => {
       const normalized = normalizeHexColor(color);
       if (normalized !== null) {
         set({ color: normalized });
       }
     },
-    setBrushSize: (size) => {
-      updateActiveBrush({ size: clampBrushSize(get().tool, size) });
+    setToolSize: (size) => {
+      updateActiveTool((tool, current) => ({
+        ...current,
+        size: clampSize(presetForTool(tool), size),
+      }));
     },
-    setBrushOpacity: (opacity) => {
-      updateActiveBrush({ opacity: clampOpacity(opacity) });
+    setToolOpacity: (opacity) => {
+      updateActiveTool((_tool, current) => ({ ...current, opacity: clampOpacity(opacity) }));
     },
-    stepBrushSize: (direction) => {
-      const { tool, brushSettings } = get();
-      updateActiveBrush({ size: computeSteppedSize(tool, brushSettings[tool].size, direction) });
+    stepToolSize: (direction) => {
+      updateActiveTool((tool, current) => ({
+        ...current,
+        size: stepSize(presetForTool(tool), current.size, direction),
+      }));
+    },
+    setEraserMode: (mode) => {
+      set({ eraserMode: mode });
+    },
+    setBackgroundPreset: (preset) => {
+      set({ backgroundPreset: preset });
+    },
+    setCustomBackground: (color) => {
+      const normalized = normalizeHexColor(color);
+      if (normalized !== null) {
+        set({ customBackground: normalized, backgroundPreset: 'custom' });
+      }
+    },
+    setGrid: (grid) => {
+      set({ grid });
     },
     recordColorUse: (color) => {
       set((state) => ({ recentColors: pushRecentColor(state.recentColors, color) }));
@@ -138,7 +224,7 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
       set((state) => ({ inspectorOpen: !state.inspectorOpen }));
     },
     showDialog: (dialog) => {
-      set({ openDialog: dialog });
+      set({ openDialog: dialog, panOverride: false });
     },
     closeDialog: () => {
       set({ openDialog: null });

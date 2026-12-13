@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
 import { resolveShortcut, type ShortcutAction } from '../app/shortcuts';
 import type { DrawingEngine } from '../engine/drawingEngine';
+import { contentBounds } from '../engine/geometry';
+import { applySimilarityToVector, invertSimilarity } from '../math/similarity';
 import { useEditorStore } from '../state/editorStore';
+import { viewStore, ZOOM_STEP } from '../state/viewStore';
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'url', 'password', 'tel', 'number']);
 
@@ -19,6 +22,34 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(target.type);
 }
 
+/** Native controls that react to Space or arrow keys themselves. */
+function isNativeControl(target: EventTarget | null): target is HTMLElement {
+  return (
+    target instanceof HTMLButtonElement ||
+    target instanceof HTMLAnchorElement ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLSelectElement ||
+    target instanceof HTMLTextAreaElement
+  );
+}
+
+/** Whether the element was focused with the keyboard (so Space should press it). */
+function isKeyboardFocused(element: HTMLElement): boolean {
+  try {
+    return element.matches(':focus-visible');
+  } catch {
+    return true; // Unknown: err on the side of native behaviour.
+  }
+}
+
+/**
+ * Space pans unless a keyboard-focused control should receive it. Mouse-clicked buttons keep
+ * focus but show no focus ring; for those, Space pans, as in other canvas applications.
+ */
+function shouldHoldHand(target: EventTarget | null): boolean {
+  return !(isNativeControl(target) && isKeyboardFocused(target));
+}
+
 export interface ShortcutContext {
   readonly engine: DrawingEngine;
   readonly toggleFullscreen: () => void;
@@ -26,26 +57,65 @@ export interface ShortcutContext {
 
 export function dispatchShortcut(action: ShortcutAction, context: ShortcutContext): void {
   const store = useEditorStore.getState();
+  const view = viewStore.getState();
+  const { engine } = context;
   switch (action.type) {
     case 'select-tool':
       store.selectTool(action.tool);
       break;
+    case 'hold-hand':
+      store.setPanOverride(true);
+      break;
     case 'brush-size':
-      store.stepBrushSize(action.direction);
+      store.stepToolSize(action.direction);
       break;
     case 'undo':
-      context.engine.undo();
+      engine.undo();
       break;
     case 'redo':
-      context.engine.redo();
+      engine.redo();
       break;
     case 'clear-canvas':
-      if (context.engine.document.strokeCount > 0) {
+      if (engine.document.strokeCount > 0) {
         store.showDialog('clear-canvas');
       }
       break;
-    case 'cancel-stroke':
-      context.engine.cancelStroke();
+    case 'cancel':
+      if (engine.isDrawing) {
+        engine.cancelStroke();
+      } else if (engine.transient !== null) {
+        engine.cancelTransient();
+      } else {
+        engine.clearSelection();
+      }
+      break;
+    case 'delete-selection':
+      engine.deleteSelection();
+      break;
+    case 'select-all':
+      store.selectTool('select');
+      engine.selectAll();
+      break;
+    case 'nudge': {
+      // Arrow keys move in screen directions by screen pixels, whatever the zoom and rotation.
+      const offset = applySimilarityToVector(invertSimilarity(view.transform), {
+        x: action.dx,
+        y: action.dy,
+      });
+      engine.nudgeSelection(offset.x, offset.y);
+      break;
+    }
+    case 'zoom':
+      view.zoomBy(action.direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+      break;
+    case 'reset-view':
+      view.resetView();
+      break;
+    case 'fit-view':
+      view.fitTo(contentBounds(engine.document.strokes));
+      break;
+    case 'rotate-view':
+      view.stepRotation(action.direction);
       break;
     case 'toggle-fullscreen':
       context.toggleFullscreen();
@@ -67,19 +137,44 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) {
         return;
       }
-      if (useEditorStore.getState().openDialog !== null) {
+      const store = useEditorStore.getState();
+      if (store.openDialog !== null) {
+        return;
+      }
+      if (event.key === ' ' && event.repeat && store.panOverride) {
+        event.preventDefault(); // swallow auto-repeat while panning
         return;
       }
       const action = resolveShortcut(event);
       if (action === null) {
         return;
       }
+      if (action.type === 'hold-hand' && !shouldHoldHand(event.target)) {
+        return;
+      }
+      if (action.type === 'nudge' && isNativeControl(event.target)) {
+        return; // let sliders and other controls use their arrow keys
+      }
       event.preventDefault();
       dispatchShortcut(action, { engine, toggleFullscreen });
     };
+    const handleKeyUp = (event: KeyboardEvent): void => {
+      if (event.key === ' ' && useEditorStore.getState().panOverride) {
+        event.preventDefault();
+        useEditorStore.getState().setPanOverride(false);
+      }
+    };
+    const handleBlur = (): void => {
+      // The keyup is never delivered if the window loses focus while Space is held.
+      useEditorStore.getState().setPanOverride(false);
+    };
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
     };
   }, [engine, toggleFullscreen]);
 }

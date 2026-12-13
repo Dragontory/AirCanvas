@@ -51,6 +51,65 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut(key('f', { repeat: true }))).toBeNull();
   });
 
+  it('maps every tool to a letter', () => {
+    const tools = Object.fromEntries(
+      [...'vhpnmielro'].map((letter) => [letter, resolveShortcut(key(letter))]),
+    );
+    expect(tools).toEqual({
+      v: { type: 'select-tool', tool: 'select' },
+      h: { type: 'select-tool', tool: 'hand' },
+      p: { type: 'select-tool', tool: 'pen' },
+      n: { type: 'select-tool', tool: 'pencil' },
+      m: { type: 'select-tool', tool: 'marker' },
+      i: { type: 'select-tool', tool: 'highlighter' },
+      e: { type: 'select-tool', tool: 'eraser' },
+      l: { type: 'select-tool', tool: 'line' },
+      r: { type: 'select-tool', tool: 'rectangle' },
+      o: { type: 'select-tool', tool: 'ellipse' },
+    });
+  });
+
+  it('holds the hand tool on Space, without auto-repeat', () => {
+    expect(resolveShortcut(key(' '))).toEqual({ type: 'hold-hand' });
+    expect(resolveShortcut(key(' ', { repeat: true }))).toBeNull();
+  });
+
+  it('matches Shift + 1 by physical key, whatever symbol the layout produces', () => {
+    expect(resolveShortcut(key('!', { shiftKey: true, code: 'Digit1' }))).toEqual({
+      type: 'fit-view',
+    });
+    expect(resolveShortcut(key('1', { code: 'Digit1' }))).toBeNull();
+  });
+
+  it('zooms with Ctrl/⌘ and = + - _, and resets with 0', () => {
+    expect(resolveShortcut(key('=', { ctrlKey: true }))).toEqual({ type: 'zoom', direction: 1 });
+    expect(resolveShortcut(key('+', { ctrlKey: true, shiftKey: true }))).toEqual({
+      type: 'zoom',
+      direction: 1,
+    });
+    expect(resolveShortcut(key('-', { metaKey: true }))).toEqual({ type: 'zoom', direction: -1 });
+    expect(resolveShortcut(key('0', { ctrlKey: true }))).toEqual({ type: 'reset-view' });
+    expect(resolveShortcut(key('.'))).toEqual({ type: 'rotate-view', direction: 1 });
+    expect(resolveShortcut(key(','))).toEqual({ type: 'rotate-view', direction: -1 });
+  });
+
+  it('nudges by 1, or 10 with Shift, and repeats while held', () => {
+    expect(resolveShortcut(key('ArrowLeft'))).toEqual({ type: 'nudge', dx: -1, dy: 0 });
+    expect(resolveShortcut(key('ArrowDown', { shiftKey: true, repeat: true }))).toEqual({
+      type: 'nudge',
+      dx: 0,
+      dy: 10,
+    });
+  });
+
+  it('separates deleting the selection from clearing the canvas', () => {
+    expect(resolveShortcut(key('Delete'))).toEqual({ type: 'delete-selection' });
+    expect(resolveShortcut(key('Backspace'))).toEqual({ type: 'delete-selection' });
+    expect(resolveShortcut(key('Delete', { ctrlKey: true }))).toEqual({ type: 'clear-canvas' });
+    expect(resolveShortcut(key('a', { ctrlKey: true }))).toEqual({ type: 'select-all' });
+    expect(resolveShortcut(key('Escape'))).toEqual({ type: 'cancel' });
+  });
+
   it('returns null for unbound keys', () => {
     expect(resolveShortcut(key('q'))).toBeNull();
   });
@@ -59,7 +118,7 @@ describe('resolveShortcut', () => {
     const seen = new Set<string>();
     for (const binding of SHORTCUT_BINDINGS) {
       for (const chord of binding.chords) {
-        const signature = `${chord.mod === true}-${chord.shift === true}-${chord.key}`;
+        const signature = `${chord.mod === true}-${chord.shift === true}-${chord.code ?? chord.key}`;
         expect(seen.has(signature), signature).toBe(false);
         seen.add(signature);
       }
@@ -75,6 +134,12 @@ describe('formatting', () => {
       'Z',
     ]);
     expect(formatChord({ key: 'z', mod: true, shift: true }, true)).toEqual(['⌘', '⇧', 'Z']);
+  });
+
+  it('names special keys', () => {
+    expect(formatChord({ key: ' ' }, false)).toEqual(['Space']);
+    expect(formatChord({ key: 'arrowup' }, true)).toEqual(['↑']);
+    expect(formatChord({ key: '1', code: 'Digit1', shift: true }, false)).toEqual(['Shift', '1']);
   });
 
   it('builds compact tooltip labels', () => {

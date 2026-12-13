@@ -75,4 +75,49 @@ describe('DrawingDocument', () => {
       { kind: 'remove', stroke, index: 0 },
     ]);
   });
+
+  describe('batch operations', () => {
+    function documentWith(count: number) {
+      const document = new DrawingDocument();
+      const strokes = Array.from({ length: count }, () => makeStroke());
+      for (const stroke of strokes) {
+        document.insertStroke(stroke);
+      }
+      return { document, strokes };
+    }
+
+    it('removes several strokes in one change and restores their exact order', () => {
+      const { document, strokes } = documentWith(6);
+      const listener = vi.fn<(change: DocumentChange) => void>();
+      document.subscribe(listener);
+      const removed = document.removeStrokes([strokes[4]!.id, strokes[1]!.id, strokes[2]!.id]);
+      expect(removed.map((entry) => entry.index)).toEqual([1, 2, 4]);
+      expect(document.strokes).toEqual([strokes[0], strokes[3], strokes[5]]);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener.mock.calls[0]?.[0].kind).toBe('remove-many');
+
+      document.insertStrokes(removed.toReversed()); // order of entries does not matter
+      expect(document.strokes).toEqual(strokes);
+      expect(document.pointCount).toBe(24);
+      expect(listener.mock.calls[1]?.[0].kind).toBe('insert-many');
+    });
+
+    it('rejects removing an unknown stroke without changing anything', () => {
+      const { document, strokes } = documentWith(2);
+      expect(() => document.removeStrokes([strokes[0]!.id, 'missing'])).toThrow(
+        /not in the document/,
+      );
+      expect(document.strokes).toEqual(strokes);
+    });
+
+    it('replaces strokes in place, preserving paint order and point totals', () => {
+      const { document, strokes } = documentWith(3);
+      const replacement = { ...strokes[1]!, points: linePoints(10) };
+      document.updateStrokes([replacement]);
+      expect(document.strokes).toEqual([strokes[0], replacement, strokes[2]]);
+      expect(document.getStroke(replacement.id)).toBe(replacement);
+      expect(document.pointCount).toBe(18);
+      expect(() => document.updateStrokes([makeStroke()])).toThrow(/not in the document/);
+    });
+  });
 });

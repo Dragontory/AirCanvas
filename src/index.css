@@ -102,13 +102,58 @@
 }
 
 @layer components {
-  /* Drawing surface with a subtle dot grid. Painted behind a transparent canvas, so erasing
-     reveals the background instead of painting a colour. */
-  .canvas-surface {
-    background-color: var(--color-surface);
-    background-image: radial-gradient(circle, rgb(255 255 255 / 0.075) 1px, transparent 1.3px);
-    background-size: 22px 22px;
-    background-position: 11px 11px;
+  /* Shown behind the canvas when the background is transparent (the canvas itself stays clear,
+     so exports and erasing keep real transparency). */
+  .checkerboard {
+    background-color: #2a2b31;
+    background-image:
+      linear-gradient(45deg, #34353c 25%, transparent 25%),
+      linear-gradient(-45deg, #34353c 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #34353c 75%),
+      linear-gradient(-45deg, transparent 75%, #34353c 75%);
+    background-size: 16px 16px;
+    background-position:
+      0 0,
+      0 8px,
+      8px -8px,
+      -8px 0;
+  }
+
+  /* Cursor per tool; brushes hide the system cursor and show .brush-cursor instead. */
+  .canvas-viewport canvas {
+    cursor: crosshair;
+  }
+
+  .canvas-viewport:is(
+      [data-tool='pen'],
+      [data-tool='pencil'],
+      [data-tool='marker'],
+      [data-tool='highlighter'],
+      [data-tool='eraser']
+    )
+    canvas {
+    cursor: none;
+  }
+
+  .canvas-viewport[data-tool='select'] canvas {
+    cursor: default;
+  }
+
+  .canvas-viewport[data-tool='select'] canvas[data-hover-stroke='true'],
+  .canvas-viewport canvas[data-interaction='move'] {
+    cursor: move;
+  }
+
+  .canvas-viewport[data-tool='hand'] canvas {
+    cursor: grab;
+  }
+
+  .canvas-viewport canvas[data-interaction='pan'] {
+    cursor: grabbing;
+  }
+
+  .canvas-viewport:has(canvas[data-interaction='pan']) .brush-cursor {
+    opacity: 0;
   }
 
   /* Brush outline that follows the pointer. `difference` blending keeps it visible on any ink. */

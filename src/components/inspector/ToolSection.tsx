@@ -1,0 +1,99 @@
+import { useMemo } from 'react';
+import { MIN_OPACITY, sizeToSliderValue, sliderValueToSize } from '../../engine/brushes';
+import { selectCanvasBackground, useEditorStore } from '../../state/editorStore';
+import { isShapeTool, presetForTool, type EraserMode, type StyledToolId } from '../../state/tools';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Slider } from '../ui/Slider';
+import { Field } from './Field';
+import { InspectorSection } from './InspectorSection';
+import { ToolPreview } from './ToolPreview';
+
+const ERASER_MODES = [
+  { value: 'pixel', label: 'Pixel' },
+  { value: 'stroke', label: 'Stroke' },
+] as const;
+
+const ERASER_HINTS: Readonly<Record<EraserMode, string>> = {
+  pixel: 'Erases the ink it passes over.',
+  stroke: 'Deletes every whole stroke it touches.',
+};
+
+/** Size, opacity and preview for a brush or shape tool. */
+export function ToolSection({ tool }: { tool: StyledToolId }) {
+  const color = useEditorStore((state) => state.color);
+  const { size, opacity } = useEditorStore((state) => state.toolSettings[tool]);
+  const eraserMode = useEditorStore((state) => state.eraserMode);
+  const backgroundPreset = useEditorStore((state) => state.backgroundPreset);
+  const customBackground = useEditorStore((state) => state.customBackground);
+  const grid = useEditorStore((state) => state.grid);
+  const setToolSize = useEditorStore((state) => state.setToolSize);
+  const setToolOpacity = useEditorStore((state) => state.setToolOpacity);
+  const setEraserMode = useEditorStore((state) => state.setEraserMode);
+
+  const preset = presetForTool(tool);
+  const isEraser = tool === 'eraser';
+  const opacityLabel = isEraser ? 'Strength' : 'Opacity';
+  const percent = Math.round(opacity * 100);
+  const style = useMemo(
+    () => ({
+      brush: isShapeTool(tool) ? ('pen' as const) : tool,
+      color,
+      width: size,
+      opacity,
+    }),
+    [tool, color, size, opacity],
+  );
+  const background = useMemo(
+    () => selectCanvasBackground({ backgroundPreset, customBackground, grid }),
+    [backgroundPreset, customBackground, grid],
+  );
+
+  return (
+    <InspectorSection title={isShapeTool(tool) ? 'Shape' : 'Brush'}>
+      <ToolPreview tool={tool} style={style} background={background} />
+      {isEraser && (
+        <Field label="Mode">
+          <SegmentedControl
+            label="Eraser mode"
+            options={ERASER_MODES}
+            value={eraserMode}
+            onChange={setEraserMode}
+          />
+          <p className="mt-1.5 text-[11px] text-ink-3">{ERASER_HINTS[eraserMode]}</p>
+        </Field>
+      )}
+      <Field label={isShapeTool(tool) ? 'Stroke width' : 'Size'} value={`${size} px`}>
+        <Slider
+          label="Size"
+          min={0}
+          max={1}
+          step={0.001}
+          value={sizeToSliderValue(preset, size)}
+          valueText={`${size} pixels`}
+          onChange={(value) => {
+            setToolSize(sliderValueToSize(preset, value));
+          }}
+        />
+      </Field>
+      {!(isEraser && eraserMode === 'stroke') && (
+        <Field label={opacityLabel} value={`${percent}%`}>
+          <Slider
+            label={opacityLabel}
+            min={MIN_OPACITY}
+            max={1}
+            step={0.01}
+            value={opacity}
+            valueText={`${percent} percent`}
+            onChange={setToolOpacity}
+          />
+        </Field>
+      )}
+      {isShapeTool(tool) && (
+        <p className="mt-3 text-[11px] leading-relaxed text-ink-3">
+          Hold <span className="text-ink-2">Shift</span> to constrain,{' '}
+          <span className="text-ink-2">Alt</span> to draw from the centre.
+        </p>
+      )}
+    </InspectorSection>
+  );
+}

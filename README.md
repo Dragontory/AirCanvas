@@ -8,21 +8,34 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 1 of 11.** The drawing studio works today
-> with mouse, pen and touch. Hand tracking, gestures, AR and 3D modes are planned and **not yet
-> implemented**. See [ROADMAP.md](ROADMAP.md) for exactly what exists and what is next.
+> **Project status: early development, iteration 2 of 11.** The 2D drawing studio works today
+> with mouse, pen and touch: an infinite zoomable, rotatable canvas, brushes, shapes and
+> selection. Hand tracking, gestures, AR and 3D modes are planned and **not yet implemented**.
+> See [ROADMAP.md](ROADMAP.md) for exactly what exists and what is next.
 
-![AirCanvas workspace in iteration 1](docs/images/workspace-iteration-1.png)
+![AirCanvas workspace in iteration 2: shapes, pencil hatching, marker waves and a selected sun](docs/images/workspace-iteration-2.png)
 
-<sub>Screenshot of the running application (iteration 1, headless Chromium, 1440×860).</sub>
+<sub>Screenshot of the running application (iteration 2, headless Chromium, 1440×860). The sun was
+drawn with the ellipse and line tools and is selected with a marquee.</sub>
 
 ## Features
 
 ### Available now
 
-- **Drawing studio:** a large dot-grid canvas, tool rail, collapsible inspector and status bar. It
-  opens straight into a usable workspace.
-- **Brushes:** pen, marker, highlighter and eraser, each remembering its own size and opacity.
+- **Drawing studio:** an infinite canvas, grouped tool rail, context-aware inspector and status
+  bar. It opens straight into a usable workspace.
+- **Infinite canvas:** zoom to the cursor (Ctrl/⌘ + wheel or trackpad pinch, 10%–2000%), pan
+  (wheel, hand tool, hold Space, or middle mouse), rotate (Alt + wheel or `,` `.` in 15° steps),
+  zoom to fit, and reset. The view is an exact similarity transform that cannot drift.
+- **Brushes:** pen, textured pencil, marker, highlighter and eraser, each remembering its own size
+  and opacity. The eraser has pixel and whole-stroke modes.
+- **Shapes:** line, rectangle and ellipse. Shift constrains (square, circle, 15° lines) and Alt
+  draws from the centre. Shapes render as exact geometry at any zoom.
+- **Selection:** click, Shift-click and marquee selection with hover highlight, drag to move,
+  arrow-key nudging, Delete and select all. Every edit is undoable.
+- **Canvas appearance:** dark, light, transparent or custom background, and a dots, lines or
+  no-grid option. The grid adapts to the zoom level. The highlighter blends differently on light
+  and dark backgrounds, so ink beneath it stays readable.
 - **Smooth ink:** coalesced high-frequency pointer samples, distance-based decimation, and C¹-continuous
   midpoint Bézier curves.
 - **Vector document:** every stroke keeps timestamped samples, pressure, brush, colour, width,
@@ -30,14 +43,15 @@ frames never leave your machine.
 - **Non-destructive eraser:** eraser strokes are vectors composited with `destination-out`, so erasing is undoable.
 - **Undo/redo:** a command-pattern history covering drawing, erasing and clearing (with confirmation).
 - **Colour:** a curated palette, the system colour picker, hex entry and recent colours.
-- **Fast rendering:** committed strokes are cached and only the live stroke is redrawn, with on-demand
-  `requestAnimationFrame`, HiDPI output and zero work while idle.
-- **Keyboard first:** tool, size, undo/redo, panel and fullscreen shortcuts, plus a built-in reference (`?`).
+- **Fast rendering:** committed strokes are cached, and only live strokes and previews are redrawn.
+  Cache rebuilds during zoom are adaptive. Frames are on demand via `requestAnimationFrame`, output
+  is HiDPI, and the canvas does no work while idle.
+- **Keyboard first:** shortcuts for every tool, view and edit action, plus a built-in reference (`?`).
 
 ### Planned
 
 Webcam hand tracking (MediaPipe, 21 landmarks, two hands) · gesture state machine (pinch to draw,
-fist to pan, open palm for a radial menu) · One Euro filtering · two-handed zoom/rotate ·
+fist to pan, open palm for a radial menu) · One Euro filtering · two-handed zoom and rotation ·
 layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
 3D spatial drawing · smart shape recognition · replay and timelapse · calibration wizard ·
 performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
@@ -76,22 +90,39 @@ npm run preview
 
 ## Usage
 
-Draw by clicking and dragging on the canvas with a mouse, pen or finger. Pick a brush from the
-left rail, then adjust its size, opacity and colour in the inspector on the right.
+Draw by clicking and dragging on the canvas with a mouse, pen or finger. Pick a tool from the
+left rail, then adjust its size, opacity and colour in the inspector on the right. The inspector
+also holds the canvas background and grid settings. Scroll to pan, hold Ctrl (⌘ on macOS) and
+scroll to zoom, and hold Alt and scroll to rotate. The zoom and rotation controls sit at the
+bottom right.
 
 ### Keyboard shortcuts
 
-| Action                              | Windows / Linux                  | macOS         |
-| ----------------------------------- | -------------------------------- | ------------- |
-| Pen / Marker / Highlighter / Eraser | `P` / `M` / `I` / `E`            | same          |
-| Decrease / increase size            | `[` / `]`                        | same          |
-| Undo                                | `Ctrl+Z`                         | `⌘Z`          |
-| Redo                                | `Ctrl+Shift+Z` or `Ctrl+Y`       | `⌘⇧Z` or `⌘Y` |
-| Clear canvas (confirms)             | `Ctrl+Delete` / `Ctrl+Backspace` | `⌘⌫`          |
-| Cancel the current stroke           | `Esc`                            | `Esc`         |
-| Toggle side panel                   | `Ctrl+\`                         | `⌘\`          |
-| Toggle fullscreen                   | `F`                              | `F`           |
-| Shortcut reference                  | `?`                              | `?`           |
+| Action                              | Windows / Linux                  | macOS              |
+| ----------------------------------- | -------------------------------- | ------------------ |
+| Select / Hand                       | `V` / `H`                        | same               |
+| Pen / Pencil / Marker / Highlighter | `P` / `N` / `M` / `I`            | same               |
+| Eraser                              | `E`                              | same               |
+| Line / Rectangle / Ellipse          | `L` / `R` / `O`                  | same               |
+| Pan with any tool                   | hold `Space`, or middle-drag     | same               |
+| Decrease / increase size            | `[` / `]`                        | same               |
+| Undo                                | `Ctrl+Z`                         | `⌘Z`               |
+| Redo                                | `Ctrl+Shift+Z` or `Ctrl+Y`       | `⌘⇧Z` or `⌘Y`      |
+| Select all                          | `Ctrl+A`                         | `⌘A`               |
+| Delete selection                    | `Delete` / `Backspace`           | `⌫`                |
+| Nudge selection (Shift: 10 px)      | arrow keys                       | same               |
+| Clear canvas (confirms)             | `Ctrl+Delete` / `Ctrl+Backspace` | `⌘⌫`               |
+| Cancel current action, or deselect  | `Esc`                            | `Esc`              |
+| Zoom in / out                       | `Ctrl+=` / `Ctrl+-`              | `⌘=` / `⌘-`        |
+| Zoom at cursor                      | `Ctrl` + wheel, or pinch         | `⌘` + wheel        |
+| Rotate canvas 15°                   | `,` / `.`, or `Alt` + wheel      | same / `⌥` + wheel |
+| Reset view (100%, no rotation)      | `Ctrl+0`                         | `⌘0`               |
+| Zoom to fit drawing                 | `Shift+1`                        | `⇧1`               |
+| Toggle side panel                   | `Ctrl+\`                         | `⌘\`               |
+| Toggle fullscreen                   | `F`                              | `F`                |
+| Shortcut reference                  | `?`                              | `?`                |
+
+While drawing a shape, hold `Shift` to constrain it and `Alt` (`⌥`) to draw from the centre.
 
 ## Architecture
 
@@ -102,12 +133,15 @@ camera. The reasoning, including why a Python/FastAPI backend was considered and
 
 ```mermaid
 flowchart LR
-  Pointer["Pointer input<br/>mouse · pen · touch"] --> Engine
+  Pointer["Pointer + wheel input<br/>mouse · pen · touch"] --> Engine
+  Pointer --> View["View store<br/>zoom · pan · rotation"]
   Hands["Hand input<br/>(planned)"] -.-> Engine
-  Engine["Drawing engine<br/>document · commands · history"] -- "change events" --> Renderer["Canvas renderer<br/>baked cache + live stroke"]
+  Engine["Drawing engine<br/>document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
+  View --> Renderer
   Engine -- "discrete snapshots" --> UI["React UI"]
-  Store["Editor store<br/>tool · colour · panels"] --> Pointer
+  Store["Editor store<br/>tool · colour · canvas · panels"] --> Pointer
   Store --> UI
+  Store --> Renderer
 ```
 
 ### Tech stack
@@ -116,7 +150,7 @@ flowchart LR
 | --------- | ------------------------------------------------------------------------------------ |
 | UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)       |
 | State     | Zustand 5 (UI state) + framework-free drawing engine (document state)                |
-| Rendering | Canvas 2D with an incremental bake cache                                             |
+| Rendering | Canvas 2D: incremental bake cache, adaptive re-rasterisation under view transforms   |
 | Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom           |
 | CI        | GitHub Actions on Ubuntu and Windows                                                 |
 | Planned   | MediaPipe Tasks Vision, Three.js / React Three Fiber, IndexedDB, optional Python lab |
@@ -126,10 +160,12 @@ flowchart LR
 ```
 src/
   app/         Composition root, engine context, shortcut table
-  engine/      Stroke model, brushes, commands, undo history (no DOM, no React)
-  render/      Canvas renderer, Bézier path construction, HiDPI sizing
-  input/       Pointer → engine adapter
-  state/       Zustand editor store, palette, pointer readout
+  math/        Vectors, affine and similarity transforms, bounds, polygons, seeded PRNG
+  view/        View-transform operations: zoom/rotate at anchor, fit, adaptive grid spacing
+  engine/      Stroke model, brushes, shapes, hit testing, commands, history, selection
+  render/      Canvas renderer, background/grid, paths, pencil texture, HiDPI sizing
+  input/       Pointer and wheel → engine and view (one session per gesture)
+  state/       Zustand editor and view stores, tool model, palette, pointer readout
   components/  UI: layout, canvas, inspector, dialogs, primitives
   hooks/       Fullscreen, keyboard shortcuts, draft inputs, unload guard
   test/        Test setup, recording canvas stub, fixtures
@@ -150,18 +186,24 @@ docs/          Technical documentation
 ## Documentation
 
 - [Architecture](docs/architecture.md): system design, tracking decision record, module boundaries
-- [Drawing engine](docs/drawing-engine.md): data model, smoothing maths, compositing, caching
+- [Drawing engine](docs/drawing-engine.md): data model, coordinate systems and view transform,
+  smoothing, hit testing, compositing, caching
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
 - [Roadmap](ROADMAP.md): iteration plan and progress
 
-## Known limitations (iteration 1)
+## Known limitations (iteration 2)
 
-- No zoom, pan or rotation yet (iteration 2).
 - Drawings are not saved. The browser warns before you leave a page with strokes on it.
   Autosave arrives in iteration 7.
 - No export yet (iteration 7).
-- The highlighter uses plain alpha blending, so it looks muted on the dark canvas. Blending
-  that adapts to the background is planned with background options in iteration 2.
+- One implicit layer (layers arrive in iteration 7).
+- Selections can be moved and deleted, but not yet scaled, rotated or recoloured.
+- Two-finger touch pinch and rotate are not supported yet. Trackpad pinch works (as Ctrl + wheel),
+  and two-handed gesture zoom arrives in iteration 6.
+- On the dark background the highlighter reads as a muted tint over empty canvas. Its blend mode
+  only changes how it treats ink underneath it.
+- Very large drawings briefly show a scaled cached image while zooming, and re-render sharply once
+  the view stops moving.
 
 ## Troubleshooting
 

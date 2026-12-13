@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CanvasViewport } from '../components/canvas/CanvasViewport';
 import { ClearCanvasDialog } from '../components/dialogs/ClearCanvasDialog';
 import { ShortcutsDialog } from '../components/dialogs/ShortcutsDialog';
@@ -11,6 +11,7 @@ import { useFullscreen } from '../hooks/useFullscreen';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useUnsavedWorkWarning } from '../hooks/useUnsavedWorkWarning';
 import { useEditorStore } from '../state/editorStore';
+import { isStyledTool } from '../state/tools';
 import { EngineContext, useEngine, useEngineSnapshot } from './engineContext';
 
 function Workspace() {
@@ -22,6 +23,17 @@ function Workspace() {
 
   useKeyboardShortcuts({ engine, toggleFullscreen: fullscreen.toggle });
   useUnsavedWorkWarning(strokeCount > 0);
+
+  // Picking a drawing tool ends the selection; the hand tool keeps it, so you can pan to inspect.
+  useEffect(
+    () =>
+      useEditorStore.subscribe((state, previous) => {
+        if (state.tool !== previous.tool && isStyledTool(state.tool)) {
+          engine.clearSelection();
+        }
+      }),
+    [engine],
+  );
 
   return (
     <div className="flex h-full flex-col">
