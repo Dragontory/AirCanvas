@@ -6,10 +6,13 @@ import {
   PanelRightOpen,
   Redo2,
   Undo2,
+  Video,
+  VideoOff,
 } from 'lucide-react';
 import { useEngine, useEngineSnapshot } from '../../app/engineContext';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
+import { useTrackingSession, useTrackingState } from '../../app/trackingContext';
 import type { FullscreenControls } from '../../hooks/useFullscreen';
 import { useEditorStore } from '../../state/editorStore';
 import { LogoMark } from '../brand/LogoMark';
@@ -17,6 +20,24 @@ import { IconButton } from '../ui/IconButton';
 import { DrawingNameField } from './DrawingNameField';
 
 const apple = isApplePlatform();
+
+/** Starts and stops the webcam; lit while the camera is on. */
+function CameraButton() {
+  const session = useTrackingSession();
+  const status = useTrackingState((state) => state.camera.status);
+  const active = status === 'live' || status === 'starting';
+  return (
+    <IconButton
+      icon={active ? Video : VideoOff}
+      label={active ? 'Stop camera' : 'Start camera'}
+      shortcut={shortcutLabel('toggle-camera', apple)}
+      className={active ? 'bg-accent-soft text-accent-strong hover:bg-accent-soft' : undefined}
+      onClick={() => {
+        session.toggleCamera();
+      }}
+    />
+  );
+}
 
 export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
   const engine = useEngine();
@@ -53,6 +74,7 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
 
       <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
+      <CameraButton />
       <IconButton
         icon={Keyboard}
         label="Keyboard shortcuts"

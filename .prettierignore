@@ -2,3 +2,6 @@ dist
 coverage
 node_modules
 package-lock.json
+
+# Generated landmark fixtures (compact JSON, kept as written)
+src/test/fixtures/**/*.json

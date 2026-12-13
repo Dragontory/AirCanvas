@@ -16,6 +16,8 @@ import {
 
 export type DialogId = 'clear-canvas' | 'shortcuts';
 
+export type SidePanelTab = 'properties' | 'tracking';
+
 export interface ToolSettings {
   readonly size: number;
   readonly opacity: number;
@@ -54,6 +56,7 @@ export interface EditorState {
   readonly recentColors: readonly string[];
   readonly drawingName: string;
   readonly inspectorOpen: boolean;
+  readonly sidePanelTab: SidePanelTab;
   readonly openDialog: DialogId | null;
 }
 
@@ -75,6 +78,8 @@ export interface EditorActions {
   readonly recordColorUse: (color: string) => void;
   readonly renameDrawing: (name: string) => void;
   readonly toggleInspector: () => void;
+  /** Shows the side panel on the given tab. */
+  readonly showSidePanelTab: (tab: SidePanelTab) => void;
   readonly showDialog: (dialog: DialogId) => void;
   readonly closeDialog: () => void;
 }
@@ -100,6 +105,7 @@ export function createInitialEditorState(): EditorState {
     recentColors: [],
     drawingName: DEFAULT_DRAWING_NAME,
     inspectorOpen: true,
+    sidePanelTab: 'properties',
     openDialog: null,
   };
 }
@@ -222,6 +228,9 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     },
     toggleInspector: () => {
       set((state) => ({ inspectorOpen: !state.inspectorOpen }));
+    },
+    showSidePanelTab: (tab) => {
+      set({ inspectorOpen: true, sidePanelTab: tab });
     },
     showDialog: (dialog) => {
       set({ openDialog: dialog, panOverride: false });

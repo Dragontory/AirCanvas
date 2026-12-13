@@ -185,3 +185,12 @@ that later input sources (hands) plug into without changes to the engine.
 | 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged     |
 | 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones         |
 | 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                             |
+
+## Resume notes: iteration 3 (in progress, 2026-12-13)
+
+Code, tests (408 passing; `npm run check` and `npm run build` pass) and headless-Chromium verification with a fake camera are done, and the screenshot `docs/images/workspace-iteration-3.png` is captured. Still to do before iteration 3 is complete:
+
+- [ ] Write `docs/computer-vision.md`: pipeline, coordinates, handedness (no swap), feature maths, identity, latency definitions, privacy (fetch guard + CSP), assets and licences (`#assets-and-licences`), recording format, limitations, Windows troubleshooting.
+- [ ] Update README (`npm run setup:model`, features, privacy, the C shortcut, screenshot caption saying the camera was Chromium's fake webcam fed with MediaPipe's Apache-2.0 test photo), `docs/architecture.md` and `docs/testing.md`.
+- [ ] Tick the iteration 3 checklist and add decision-log entries: no handedness swap; telemetry blocking; WASM served from the package; model checksum; latest-frame-wins with a 5 s stall timeout; real-image fixtures; Auto skips software-rendered WebGL (SwiftShader ~556 ms vs CPU ~70 ms per frame, headless Chromium); timings reset on tracker restart.
+- [ ] Physical-webcam test on Windows (not done; only automated and fake-camera checks so far).

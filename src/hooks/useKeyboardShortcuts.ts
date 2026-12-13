@@ -53,6 +53,7 @@ function shouldHoldHand(target: EventTarget | null): boolean {
 export interface ShortcutContext {
   readonly engine: DrawingEngine;
   readonly toggleFullscreen: () => void;
+  readonly toggleCamera: () => void;
 }
 
 export function dispatchShortcut(action: ShortcutAction, context: ShortcutContext): void {
@@ -126,12 +127,15 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'show-shortcuts':
       store.showDialog('shortcuts');
       break;
+    case 'toggle-camera':
+      context.toggleCamera();
+      break;
   }
 }
 
 /** Installs the global keyboard shortcut handler. Dialogs handle their own keys while open. */
 export function useKeyboardShortcuts(context: ShortcutContext): void {
-  const { engine, toggleFullscreen } = context;
+  const { engine, toggleFullscreen, toggleCamera } = context;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) {
@@ -156,7 +160,7 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
         return; // let sliders and other controls use their arrow keys
       }
       event.preventDefault();
-      dispatchShortcut(action, { engine, toggleFullscreen });
+      dispatchShortcut(action, { engine, toggleFullscreen, toggleCamera });
     };
     const handleKeyUp = (event: KeyboardEvent): void => {
       if (event.key === ' ' && useEditorStore.getState().panOverride) {
@@ -176,5 +180,5 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [engine, toggleFullscreen]);
+  }, [engine, toggleFullscreen, toggleCamera]);
 }

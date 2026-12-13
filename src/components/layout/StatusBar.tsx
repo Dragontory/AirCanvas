@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useEngine, useEngineSnapshot } from '../../app/engineContext';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
+import { useSampled, useTrackingSession, useTrackingState } from '../../app/trackingContext';
 import { contentBounds } from '../../engine/geometry';
 import type { Vec2 } from '../../math/vec2';
 import { useEditorStore } from '../../state/editorStore';
@@ -11,6 +12,7 @@ import { isStyledTool, TOOL_LABELS, toolUsesColor } from '../../state/tools';
 import { useViewStore, viewStore, ZOOM_STEP } from '../../state/viewStore';
 import { rotationInDegrees } from '../../view/viewTransform';
 import { TOOL_ICONS } from '../toolIcons';
+import { formatFps } from '../tracking/format';
 import { IconButton } from '../ui/IconButton';
 import { Tooltip } from '../ui/Tooltip';
 
@@ -77,6 +79,71 @@ function ToolSummary() {
         </span>
       )}
     </>
+  );
+}
+
+/** Camera and tracking state; opens the hand-tracking panel. */
+function TrackingStatus() {
+  const session = useTrackingSession();
+  const showTab = useEditorStore((state) => state.showSidePanelTab);
+  const camera = useTrackingState((state) => state.camera.status);
+  const tracker = useTrackingState((state) => state.tracker.status);
+  const source = useTrackingState((state) => state.source);
+  const live = useSampled(() => {
+    const hands = session.frame.get()?.hands.length ?? 0;
+    return `${hands} hand${hands === 1 ? '' : 's'}`;
+  }, 250);
+  const rate = useSampled(() => formatFps(session.metrics().trackingFps), 500);
+
+  let text: string;
+  let tone: 'off' | 'busy' | 'live' | 'error' = 'off';
+  if (source === 'playback') {
+    text = `Playback · ${live}`;
+    tone = 'live';
+  } else if (camera === 'live') {
+    if (tracker === 'ready') {
+      text = `Tracking · ${live} · ${rate}`;
+      tone = 'live';
+    } else if (tracker === 'error') {
+      text = 'Tracker unavailable';
+      tone = 'error';
+    } else {
+      text = 'Loading tracker…';
+      tone = 'busy';
+    }
+  } else if (camera === 'starting') {
+    text = 'Camera starting…';
+    tone = 'busy';
+  } else if (camera === 'error') {
+    text = 'Camera error';
+    tone = 'error';
+  } else {
+    text = 'Camera off';
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={`Hand tracking: ${text}. Open the hand tracking panel`}
+      onClick={() => {
+        showTab('tracking');
+      }}
+      className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
+    >
+      <span
+        aria-hidden="true"
+        className={
+          tone === 'live'
+            ? 'size-1.5 rounded-full bg-emerald-400'
+            : tone === 'error'
+              ? 'size-1.5 rounded-full bg-danger'
+              : tone === 'busy'
+                ? 'size-1.5 animate-pulse rounded-full bg-accent'
+                : 'size-1.5 rounded-full bg-ink-3'
+        }
+      />
+      {text}
+    </button>
   );
 }
 
@@ -163,6 +230,8 @@ export function StatusBar() {
       <span>{plural(pointCount, 'point')}</span>
       {selectionCount > 0 && <span className="text-accent-strong">{selectionCount} selected</span>}
       <div className="flex-1" />
+      <TrackingStatus />
+      <Separator />
       <PointerReadout />
       <Separator />
       <ViewControls />

@@ -34,6 +34,7 @@ venv/
 # Machine-learning model binaries are downloaded by a script, never committed
 *.task
 *.tflite
+*.partial
 
 # Private webcam captures and landmark recordings
 captures/

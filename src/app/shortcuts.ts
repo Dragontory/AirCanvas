@@ -17,7 +17,8 @@ export type ShortcutAction =
   | { readonly type: 'rotate-view'; readonly direction: 1 | -1 }
   | { readonly type: 'toggle-fullscreen' }
   | { readonly type: 'toggle-inspector' }
-  | { readonly type: 'show-shortcuts' };
+  | { readonly type: 'show-shortcuts' }
+  | { readonly type: 'toggle-camera' };
 
 /**
  * A key combination. `key` is compared case-insensitively against `KeyboardEvent.key`.
@@ -36,7 +37,7 @@ export interface KeyChord {
   readonly anyShift?: boolean;
 }
 
-export type ShortcutGroup = 'Tools' | 'Edit' | 'View';
+export type ShortcutGroup = 'Tools' | 'Edit' | 'View' | 'Camera';
 
 /** The fields of `KeyboardEvent` that shortcut matching depends on. */
 export interface KeyInput {
@@ -254,6 +255,13 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     chords: [{ key: '?', anyShift: true }],
     description: 'Keyboard shortcuts',
     group: 'View',
+  },
+  {
+    id: 'toggle-camera',
+    action: { type: 'toggle-camera' },
+    chords: [{ key: 'c' }],
+    description: 'Start or stop the camera',
+    group: 'Camera',
   },
 ];
 

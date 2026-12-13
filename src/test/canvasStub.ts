@@ -26,6 +26,13 @@ function createRecordingContext(canvas: HTMLCanvasElement): unknown {
       if (typeof property === 'symbol') {
         return undefined;
       }
+      if (property === 'measureText') {
+        // Approximate metrics so text layout code can run.
+        return (text: string) => {
+          recording.calls.push({ method: property, args: [text] });
+          return { width: text.length * 6 };
+        };
+      }
       return (...args: unknown[]) => {
         recording.calls.push({ method: property, args });
       };
