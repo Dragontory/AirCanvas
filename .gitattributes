@@ -1,0 +1,9 @@
+# Normalise line endings so Windows and WSL/Linux contributors produce identical diffs.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.webm binary
+*.glb binary
+*.task binary
+*.ps1 text eol=crlf

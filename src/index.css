@@ -1,0 +1,226 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/*
+ * Design tokens. Tailwind v4 turns every --color-* token into utilities (bg-panel, text-ink-2,
+ * border-line, …), so components never hard-code colours.
+ */
+@theme {
+  --font-sans:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Surfaces, darkest to lightest */
+  --color-app: #0c0d10;
+  --color-panel: #121317;
+  --color-surface: #16171b;
+  --color-raised: #1b1c21;
+  --color-hover: #212228;
+  --color-pressed: #292a32;
+
+  /* Borders */
+  --color-line: #222329;
+  --color-line-strong: #31323b;
+
+  /* Text */
+  --color-ink: #ececf1;
+  --color-ink-2: #a3a4ae;
+  --color-ink-3: #6d6e79;
+
+  /* Accent: muted periwinkle */
+  --color-accent: #8a8ff7;
+  --color-accent-strong: #b3b6ff;
+  --color-accent-soft: rgb(138 143 247 / 0.15);
+
+  --color-danger: #ef5d5d;
+  --color-danger-strong: #ff7a7a;
+  --color-danger-soft: rgb(239 93 93 / 0.14);
+
+  --animate-dialog-in: dialog-in 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  --animate-fade-in: fade-in 160ms ease-out;
+
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--color-app);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* A drawing app should not select UI text while the user drags across it. */
+    user-select: none;
+  }
+
+  input {
+    user-select: text;
+  }
+
+  ::selection {
+    background-color: rgb(138 143 247 / 0.35);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* Drawing surface with a subtle dot grid. Painted behind a transparent canvas, so erasing
+     reveals the background instead of painting a colour. */
+  .canvas-surface {
+    background-color: var(--color-surface);
+    background-image: radial-gradient(circle, rgb(255 255 255 / 0.075) 1px, transparent 1.3px);
+    background-size: 22px 22px;
+    background-position: 11px 11px;
+  }
+
+  /* Brush outline that follows the pointer. `difference` blending keeps it visible on any ink. */
+  .brush-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    border-radius: 9999px;
+    border: 1px solid rgb(255 255 255 / 0.9);
+    mix-blend-mode: difference;
+    opacity: 0;
+    transition:
+      opacity 120ms ease-out,
+      width 80ms ease-out,
+      height 80ms ease-out;
+    will-change: transform;
+  }
+
+  .brush-cursor[data-visible='true'] {
+    opacity: 1;
+  }
+
+  .brush-cursor[data-tool='eraser'] {
+    border-style: dashed;
+  }
+
+  .brush-cursor::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 2px;
+    height: 2px;
+    margin: -1px 0 0 -1px;
+    border-radius: 9999px;
+    background: white;
+  }
+
+  /* Range input. --fill is set inline to the thumb position for the WebKit track fill. */
+  .slider {
+    appearance: none;
+    width: 100%;
+    height: 18px;
+    background: transparent;
+    --fill: 50%;
+  }
+
+  .slider:focus-visible {
+    outline: none;
+  }
+
+  .slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      var(--color-accent) var(--fill),
+      var(--color-line-strong) var(--fill)
+    );
+  }
+
+  .slider::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--color-line-strong);
+  }
+
+  .slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+  }
+
+  .slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-ink);
+    box-shadow:
+      0 0 0 3px var(--color-panel),
+      0 1px 3px rgb(0 0 0 / 0.5);
+    transition: transform 100ms ease-out;
+  }
+
+  .slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-ink);
+    box-shadow:
+      0 0 0 3px var(--color-panel),
+      0 1px 3px rgb(0 0 0 / 0.5);
+  }
+
+  .slider:active::-webkit-slider-thumb {
+    transform: scale(1.12);
+  }
+
+  .slider:focus-visible::-webkit-slider-thumb {
+    box-shadow:
+      0 0 0 3px var(--color-panel),
+      0 0 0 5px var(--color-accent);
+  }
+
+  .slider:focus-visible::-moz-range-thumb {
+    box-shadow:
+      0 0 0 3px var(--color-panel),
+      0 0 0 5px var(--color-accent);
+  }
+}

@@ -1,0 +1,81 @@
+import {
+  Keyboard,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
+  Redo2,
+  Undo2,
+} from 'lucide-react';
+import { useEngine, useEngineSnapshot } from '../../app/engineContext';
+import { isApplePlatform } from '../../app/platform';
+import { shortcutLabel } from '../../app/shortcuts';
+import type { FullscreenControls } from '../../hooks/useFullscreen';
+import { useEditorStore } from '../../state/editorStore';
+import { LogoMark } from '../brand/LogoMark';
+import { IconButton } from '../ui/IconButton';
+import { DrawingNameField } from './DrawingNameField';
+
+const apple = isApplePlatform();
+
+export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
+  const engine = useEngine();
+  const { canUndo, canRedo, undoLabel, redoLabel } = useEngineSnapshot();
+  const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
+  const toggleInspector = useEditorStore((state) => state.toggleInspector);
+  const showDialog = useEditorStore((state) => state.showDialog);
+
+  return (
+    <header className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2">
+      <div className="flex items-center gap-2 pr-2 pl-1">
+        <LogoMark className="size-6" />
+        <span className="text-[13px] font-semibold tracking-tight text-ink">AirCanvas</span>
+      </div>
+      <div className="h-5 w-px bg-line" aria-hidden="true" />
+      <DrawingNameField />
+
+      <div className="flex-1" />
+
+      <IconButton
+        icon={Undo2}
+        label={undoLabel === null ? 'Undo' : `Undo ${undoLabel.toLowerCase()}`}
+        shortcut={shortcutLabel('undo', apple)}
+        disabled={!canUndo}
+        onClick={() => engine.undo()}
+      />
+      <IconButton
+        icon={Redo2}
+        label={redoLabel === null ? 'Redo' : `Redo ${redoLabel.toLowerCase()}`}
+        shortcut={shortcutLabel('redo', apple)}
+        disabled={!canRedo}
+        onClick={() => engine.redo()}
+      />
+
+      <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+
+      <IconButton
+        icon={Keyboard}
+        label="Keyboard shortcuts"
+        shortcut="?"
+        onClick={() => {
+          showDialog('shortcuts');
+        }}
+      />
+      <IconButton
+        icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
+        label={inspectorOpen ? 'Hide side panel' : 'Show side panel'}
+        shortcut={shortcutLabel('toggle-inspector', apple)}
+        tooltipSide="bottom-end"
+        onClick={toggleInspector}
+      />
+      <IconButton
+        icon={fullscreen.isFullscreen ? Minimize2 : Maximize2}
+        label={fullscreen.isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+        shortcut={shortcutLabel('toggle-fullscreen', apple)}
+        tooltipSide="bottom-end"
+        disabled={!fullscreen.isSupported}
+        onClick={fullscreen.toggle}
+      />
+    </header>
+  );
+}
