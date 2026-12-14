@@ -11,15 +11,17 @@ npm run build         # typecheck + production build
 
 ## Strategy
 
-| Layer          | Tooling                                       | What is verified                                                                               |
-| -------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Pure logic     | Vitest                                        | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores |
-| Property-style | Vitest + seeded PRNG (`mulberry32`)           | Random round-trips, 10,000-step drift checks, reversed operation sequences                     |
-| Engine         | Vitest                                        | Document batch ops, commands, selection, transient move/erase, snapshot semantics              |
-| Rendering      | Vitest + recording canvas stub + fake timers  | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing        |
-| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`  | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape               |
-| UI integration | Testing Library + user-event                  | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs        |
-| Static         | `tsc` (strict), ESLint (type-aware), Prettier | Types, hooks rules, consistent style                                                           |
+| Layer          | Tooling                                              | What is verified                                                                                                                   |
+| -------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Pure logic     | Vitest                                               | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                     |
+| Property-style | Vitest + seeded PRNG (`mulberry32`)                  | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                         |
+| Engine         | Vitest                                               | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                  |
+| Rendering      | Vitest + recording canvas stub + fake timers         | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                            |
+| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`         | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape                                                   |
+| Hand model     | Vitest + synthetic hands + **real MediaPipe output** | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                          |
+| Tracking       | Vitest + fake camera, fake worker, manual clock      | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                             |
+| UI integration | Testing Library + user-event                         | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording |
+| Static         | `tsc` (strict), ESLint (type-aware), Prettier        | Types, hooks rules, consistent style                                                                                               |
 
 Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared helpers live in
 `src/test/`:
@@ -31,6 +33,18 @@ Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared h
   unmodified, and tests can assert on draw-call sequences, for example that a live eraser is
   previewed with a single composited `drawImage` rather than painted on top.
 - `fixtures.ts` builds deterministic strokes, sample sequences and id generators.
+- `syntheticHand.ts` builds anatomically plausible 21-landmark hands (image and world
+  coordinates) from per-finger curl angles, rotations, position, scale and pinch gap, so hand-model
+  and identity tests can state exactly what they feed in.
+- `fakeMedia.ts` fakes `navigator.mediaDevices`: permission denial, arbitrary `DOMException`s,
+  held requests (to test races), hidden labels before permission, `devicechange` and track `ended`.
+- `fakeTracking.ts` provides a fake tracking worker (answers `init` and frames, or holds them),
+  a manually driven frame source and clock, and `fakeTrackingEnvironment()` that wires them into a
+  real `HandTrackingSession`. The App integration tests render the real UI on top of it.
+- `fixtures/landmarks/*.json` are **real** MediaPipe Hand Landmarker results for five MediaPipe
+  test photos, captured through AirCanvas's own pipeline in Chromium
+  ([provenance](../src/test/fixtures/landmarks/README.md)). Tests assert on interpreted results
+  (which fingers are extended, palm orientation, hand count), not on raw coordinates.
 
 Randomised tests use the seeded `mulberry32` generator from `src/math/random.ts`, so every run
 tests the same cases and any failure reproduces exactly.
@@ -49,6 +63,20 @@ tests the same cases and any failure reproduces exactly.
 - Escape during a stroke, a move or a marquee; undo requested mid-drag; clicks that are not drags.
 - Fast eraser sweeps (path sampled between events), eraser strokes never selectable.
 - Pencil texture when `CanvasPattern` is unavailable (falls back to a flat colour).
+- Camera: permission denied, no camera, camera busy, insecure context, no `mediaDevices`, a
+  remembered device that disappeared (falls back to the default), a stream that arrives after a
+  newer request (stopped), unplugging mid-session, device-list changes.
+- Tracker: model missing, wrong size, wrong checksum, GPU delegate
+  failing at start or at run time (falls back to the CPU with a reason), software-rendered WebGL
+  (Auto skips the GPU), non-increasing timestamps, bitmaps closed on every path, a newer `init`
+  superseding a slow one, messages from a terminated worker ignored, stalled frames abandoned.
+- Hands: crossing paths, MediaPipe reporting hands in swapped order, brief dropouts and expiry,
+  handedness flicker vs a persistent change, a large jump treated as a new hand; finger and palm
+  measures unchanged by hand rotation and size.
+- Recordings: every malformed field reported with its path (for example
+  `frames[1].hands[0]: landmarks must be 63 numbers`), the frame cap, playback looping.
+- Rate meter at very low rates (below one event per window) and timing history reset after a
+  delegate change.
 
 ## Automated tests vs. real-browser verification
 
@@ -56,10 +84,11 @@ Automated tests run in **jsdom**, which has no rendering. They prove logic and d
 behaviour, not pixels. At the end of each iteration the app is also exercised in a real browser.
 This table records what was checked and how.
 
-| Iteration | Environment                                                     | Verified                                                                                                                                                                                      |
-| --------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2 | Workspace renders; pen/marker/highlighter draw (pixel alpha sampled); eraser clears pixels and undo restores them; clear + undo; ink survives resize; 2× DPR backing store; no console errors |
-| 2         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2 | See the iteration 2 log below                                                                                                                                                                 |
+| Iteration | Environment                                                                  | Verified                                                                                                                                                                                      |
+| --------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | Workspace renders; pen/marker/highlighter draw (pixel alpha sampled); eraser clears pixels and undo restores them; clear + undo; ink survives resize; 2× DPR backing store; no console errors |
+| 2         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | See the iteration 2 log below                                                                                                                                                                 |
+| 3         | Headless Chromium (Playwright 1.66), **fake camera** from still photos, WSL2 | See the iteration 3 log below. **No physical webcam was used.**                                                                                                                               |
 
 ### Iteration 2 log (pixels read back with `getImageData`)
 
@@ -98,8 +127,59 @@ This table records what was checked and how.
 - that Ctrl + `=`/`-` is kept from the browser's page zoom on Windows. The handler calls
   `preventDefault`, which Chromium honours, but this was not observed on Windows.
 
-No physical webcam testing applies yet. Hand tracking starts in iteration 3, and from then on this
-table will separate fixture-based results from physical-camera checks.
+### Iteration 3 log
+
+Three kinds of evidence, kept separate:
+
+**A. Automated tests (jsdom, no camera, no model).** 409 tests pass, including the five
+real-landmark fixtures. They prove the logic, not live tracking quality.
+
+**B. Real MediaPipe in Chromium with a fake camera.** Chromium was started with
+`--use-fake-device-for-media-stream --use-file-for-fake-video-capture=<photo>.mjpeg`, so a still
+photo (MediaPipe's Apache-2.0 test images) arrived through `getUserMedia` like a webcam and went
+through the real pipeline: `<video>` → `ImageBitmap` → worker → MediaPipe WASM. Results:
+
+- **Assets:** the dev server served the WASM runtime byte-identical to the npm package (its
+  SHA-256 matches the hash embedded in the loader) and the model at 7,819,105 bytes. An unknown
+  `/mediapipe/` file returns 404. The CSP header is present on the page and the worker script.
+- **Tracking:** `right_hands.jpg` gave two hands, ids #1 and #2, both "Right" (scores 0.92–0.96),
+  palm facing −0.82 to −0.89 (backs to camera), all fingers extended, palm size about 6.9 cm. The
+  other photos gave the expected extended fingers (thumb only, index only, index + middle, none)
+  with palm facing +0.81 to +0.97.
+- **Delegates:** Auto detected SwiftShader and chose the CPU, and the panel said why. Measured
+  inference p50/p95 of 69.6/75.3 ms on the CPU vs 556/2998 ms with the GPU forced (software
+  WebGL). See [computer-vision.md](computer-vision.md#measured-in-this-iteration-not-representative-of-real-hardware).
+  These numbers describe this virtual environment only.
+- **Latest frame wins:** with inference slower than the camera, 60–80% of frames were dropped and
+  counted, and the latency stayed bounded (frame → hands p95 79 ms on the CPU).
+- **Preview:** the overlay drew both skeletons. Mirrored and unmirrored positions of hand #1
+  summed to 0.998 of the width. With the preview hidden, the camera stayed at 30 fps and tracking
+  continued. Landmark numbers render when enabled.
+- **Recording:** 6 s produced 60 frames of two hands (format, version, frame size and tracker
+  metadata present); "Stop and save" downloaded it; loading it played back with 2 hands.
+- **Keyboard:** `C` stopped the camera and removed the hidden tracking `<video>`.
+- **Privacy:** after 65 s of tracking the panel showed 1 blocked request to
+  `https://odml.pa.googleapis.com/v1/log`; Playwright observed no request leaving the origin.
+- **Console:** only MediaPipe's own log lines (for example "Created TensorFlow Lite XNNPACK
+  delegate for CPU", printed with `console.error` by the library), no application errors.
+- **Model setup script:** `--check` with the model missing exits 1; `--from` installs a verified
+  copy; re-running skips a verified copy; a corrupted 1,000-byte file was replaced by a fresh
+  download that verified.
+
+**C. Physical webcam: not verified.** Real-camera behaviour (frame timing, motion blur, lighting,
+Windows drivers and permission prompts, hardware GPU performance, unplugging a USB camera) still
+needs a manual check on Windows. Suggested checklist:
+
+1. `npm run setup:model`, `npm run dev`, open <http://localhost:5173> in Chrome or Edge.
+2. Press `C`; allow the camera; check the preview is mirrored and both hands get skeletons.
+3. Hand tracking tab: note the tracker line (GPU or CPU) and the Performance figures; try
+   Inference GPU vs CPU.
+4. Cross your hands, hide one behind your back for under and over a second; check the ids.
+5. Pinch thumb and index: the dashed link appears and the pinch ratio drops.
+6. Record 10 s, save, stop the camera, play the file back.
+7. Hide the preview and check the status bar still reports tracking.
+8. Unplug a USB camera (or open it in another app) and check the error message and Try again.
+9. Leave it running for over a minute and check "External requests blocked" counts up.
 
 ## Continuous integration
 

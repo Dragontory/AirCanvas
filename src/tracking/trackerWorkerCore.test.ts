@@ -127,6 +127,34 @@ describe('tracker worker core', () => {
     expect(Array.from(second!)).toEqual(Array.from(MODEL));
   });
 
+  it('closes a landmarker whose init was superseded by a newer one', async () => {
+    const slow = fakeLandmarker();
+    const fast = fakeLandmarker();
+    let finishSlow: (landmarker: Landmarker) => void = () => {};
+    const createLandmarker = vi
+      .fn<WorkerCoreDependencies['createLandmarker']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishSlow = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(fast);
+    const { init, posted, core } = setup({ createLandmarker });
+    const first = init();
+    await vi.waitFor(() => {
+      expect(createLandmarker).toHaveBeenCalledOnce();
+    });
+    await init();
+    finishSlow(slow);
+    await first;
+    expect(slow.close).toHaveBeenCalledOnce();
+    expect(posted.filter((message) => message.type === 'ready')).toHaveLength(1);
+    await core.handle({ type: 'frame', frameId: 1, timestamp: 10, bitmap: fakeBitmap() });
+    expect(fast.detectForVideo).toHaveBeenCalledOnce();
+    expect(slow.detectForVideo).not.toHaveBeenCalled();
+  });
+
   it('uses only the CPU when asked to', async () => {
     const { init, posted, deps } = setup();
     await init('cpu');

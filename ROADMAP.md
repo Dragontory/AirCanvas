@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **2 of 11 — complete**, awaiting review                            |
-| Next iteration     | 3 — Camera pipeline and hand tracking                              |
-| Approx. completion | ~18%                                                               |
+| Current iteration  | **3 of 11 — complete**, awaiting review                            |
+| Next iteration     | 4 — Signal processing and stroke smoothing                         |
+| Approx. completion | ~27%                                                               |
 | Last updated       | 2026-12-13                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -28,8 +28,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | --- | ------------------------------------------------ | ----------- |
 | 1   | Foundation: studio shell and pointer drawing     | ✅ Complete |
 | 2   | Canvas viewport and complete 2D toolset          | ✅ Complete |
-| 3   | Camera pipeline and hand tracking                | ⏳ Next     |
-| 4   | Signal processing and stroke smoothing           | Planned     |
+| 3   | Camera pipeline and hand tracking                | ✅ Complete |
+| 4   | Signal processing and stroke smoothing           | ⏳ Next     |
 | 5   | Gesture engine and hands-free drawing            | Planned     |
 | 6   | Radial menu and two-handed interaction           | Planned     |
 | 7   | Layers, projects, persistence and export         | Planned     |
@@ -78,20 +78,32 @@ that later input sources (hands) plug into without changes to the engine.
       move/delete commands, renderer policy, input sessions, UI integration (247 tests)
 - [x] `docs/drawing-engine.md`: coordinate systems, view transform, geometry, rendering pipeline
 
-## 3. Camera pipeline and hand tracking
+## 3. Camera pipeline and hand tracking ✅
 
 **Goal:** real-time 21-landmark tracking of up to two hands, fully local, with debugging views.
 
-- [ ] Camera manager: device enumeration, resolution, permission/unavailable/disconnect handling
-- [ ] MediaPipe Hand Landmarker (`@mediapipe/tasks-vision`) in a Web Worker, GPU delegate with CPU fallback
-- [ ] Latest-frame-wins pipeline (`requestVideoFrameCallback` → `ImageBitmap` transfer), dropped-frame counting
-- [ ] Model + WASM assets served locally (download script with checksum; licence documented)
-- [ ] Hand model: handedness, fingertips, joint angles, finger extension, palm centre/normal, normalised pinch
-- [ ] Stable hand identity across frames (nearest-neighbour assignment), loss and reacquisition
-- [ ] Floating camera preview: drag, resize, minimise, hide; skeleton overlay; mirrored mode
-- [ ] Debug panel: landmark indices, normalised coordinates, pinch distance, tracking FPS, inference time
-- [ ] Landmark session recording to JSON (becomes test fixtures)
-- [ ] `docs/computer-vision.md`
+- [x] Camera manager: device enumeration, resolution, permission/unavailable/busy/disconnect
+      handling with Windows-specific advice, default-device fallback, race-safe restarts
+- [x] MediaPipe Hand Landmarker (`@mediapipe/tasks-vision` 1.4.0) in a Web Worker; Auto/GPU/CPU
+      delegate choice, CPU fallback at start and at run time, software-WebGL detection
+- [x] Latest-frame-wins pipeline (`requestVideoFrameCallback` → transferred `ImageBitmap`),
+      dropped and stalled frame counting, 5 s stall guard
+- [x] Model + WASM served locally: `npm run setup:model` (size + SHA-256, `--from` for proxies),
+      Vite plugin serving the runtime from the npm package; licences documented
+- [x] Hand model: handedness, fingertips, joint angles, finger extension, palm centre/normal/facing,
+      normalised pinch
+- [x] Stable hand identity (exact min-cost assignment with motion prediction), loss and
+      reacquisition (600 ms), smoothed handedness with hysteresis
+- [x] Floating camera preview: drag (also by keyboard), resize, minimise, hide; skeleton overlay;
+      mirrored mode; landmark numbers
+- [x] Debug panel: hand cards, landmark table (indices, normalised coordinates), pinch distance,
+      tracking FPS, inference and pipeline timings (p50/p95), blocked-request counter
+- [x] Landmark session recording to JSON and playback through the same pipeline; five real
+      MediaPipe landmark fixtures from MediaPipe's test photos
+- [x] MediaPipe usage-metrics upload blocked (worker fetch guard + `connect-src 'self'` CSP)
+- [x] `docs/computer-vision.md`; 409 tests
+- [ ] Physical-webcam verification on Windows: **not done** (only fake-camera checks; see
+      `docs/testing.md`, iteration 3 log, part C)
 
 ## 4. Signal processing and stroke smoothing
 
@@ -185,12 +197,11 @@ that later input sources (hands) plug into without changes to the engine.
 | 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged     |
 | 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones         |
 | 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                             |
-
-## Resume notes: iteration 3 (in progress, 2026-12-13)
-
-Code, tests (408 passing; `npm run check` and `npm run build` pass) and headless-Chromium verification with a fake camera are done, and the screenshot `docs/images/workspace-iteration-3.png` is captured. Still to do before iteration 3 is complete:
-
-- [ ] Write `docs/computer-vision.md`: pipeline, coordinates, handedness (no swap), feature maths, identity, latency definitions, privacy (fetch guard + CSP), assets and licences (`#assets-and-licences`), recording format, limitations, Windows troubleshooting.
-- [ ] Update README (`npm run setup:model`, features, privacy, the C shortcut, screenshot caption saying the camera was Chromium's fake webcam fed with MediaPipe's Apache-2.0 test photo), `docs/architecture.md` and `docs/testing.md`.
-- [ ] Tick the iteration 3 checklist and add decision-log entries: no handedness swap; telemetry blocking; WASM served from the package; model checksum; latest-frame-wins with a 5 s stall timeout; real-image fixtures; Auto skips software-rendered WebGL (SwiftShader ~556 ms vs CPU ~70 ms per frame, headless Chromium); timings reset on tracker restart.
-- [ ] Physical-webcam test on Windows (not done; only automated and fake-camera checks so far).
+| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only    | Current Tasks docs: labels refer to the subject's hands for unmirrored input    |
+| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)        | The library posts usage logs to Google every ~60 s; frames must stay local      |
+| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin  | Offline, no CDN, runtime always matches the JS package version                  |
+| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident  |
+| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard         | Bounded latency under load; first software-GPU inference measured at ~3 s       |
+| 2026-12-13 | Auto delegate skips software-rendered WebGL                              | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference               |
+| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands              | Tests the hand model against genuine MediaPipe output, without storing images   |
+| 2026-12-13 | Timing statistics restart when the tracker restarts                      | Percentiles never mix two inference devices                                     |

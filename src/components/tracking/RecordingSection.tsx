@@ -12,7 +12,8 @@ import { InspectorSection } from '../inspector/InspectorSection';
 import { Button } from '../ui/Button';
 import { formatSeconds } from './format';
 
-/** Recordings are capped at roughly 25 MB of JSON; refuse anything far larger up front. */
+/** A full-length (18,000-frame) two-hand recording is about 40 MB of JSON (measured ~2.2 KB per
+ * frame); files far beyond that are refused before reading. */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 function RecordingProgress() {

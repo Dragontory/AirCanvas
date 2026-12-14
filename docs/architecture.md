@@ -62,21 +62,24 @@ flowchart LR
       Store["Zustand editor store<br/>(tool, colour, canvas, panels)"]
       View["View store<br/>(zoom · pan · rotation)"]
       Pointer["Pointer + wheel input<br/>mouse · pen · touch"]
+      Session["Hand tracking session<br/>identity · hand model · metrics · recorder"]
       Hands["Hand input (planned)<br/>filters → gestures → actions"]
       Engine["Drawing engine<br/>document · commands · history · selection"]
       Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
     end
-    subgraph Worker["Web Worker (planned)"]
-      Tracker["MediaPipe Hand Landmarker<br/>WASM + WebGL"]
+    subgraph Worker["Web Worker"]
+      Tracker["MediaPipe Hand Landmarker<br/>WASM (CPU) or WebGL (GPU)"]
     end
-    Camera["Camera (getUserMedia)<br/>(planned)"]
+    Camera["Camera (getUserMedia)"]
   end
   Storage[("IndexedDB / localStorage<br/>(planned)")]
 
   Pointer --> Engine
   Hands --> Engine
   Camera -- "ImageBitmap (transfer)" --> Tracker
-  Tracker -- "landmarks" --> Hands
+  Tracker -- "landmarks" --> Session
+  Session -- "analysed hands" --> UI
+  Session -.-> Hands
   Store --> Pointer
   Store --> UI
   Pointer --> View
@@ -100,6 +103,13 @@ src/
                cache policy, overlays, backing-store sizing. No React.
   input/       Adapters that turn device input into engine and view calls (pointer and wheel
                today; hands later).
+  camera/      getUserMedia wrapper (devices, constraints, errors, disconnects) and the video
+               frame source (requestVideoFrameCallback). No React.
+  hands/       Pure hand logic: landmark topology, hand model (angles, extension, palm, pinch),
+               identity tracking, recording format. Depends only on math/.
+  tracking/    Tracking worker and its testable core, the worker client (latest-frame-wins),
+               the HandTrackingSession that ties camera, worker and hands/ together, stats,
+               recording playback and the network guard. No React.
   state/       Zustand stores for UI-level editor state and the view, tool model, observables.
   hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, unload).
   app/         Composition root: App, engine context, keyboard shortcut table.
@@ -115,6 +125,10 @@ Dependency rules:
   background descriptors, but no store instances; the canvas component wires the stores in.)
 - `engine/` and `render/` never import React, so they can be unit-tested directly and reused
   by the 3D renderer and the replay engine later.
+- `hands/` is pure and `tracking/` and `camera/` receive their browser dependencies (media
+  devices, worker factory, frame source, clock, bitmap factory) through constructors, so the whole
+  tracking pipeline runs in unit tests with fakes and no camera. `browserSession.ts` is the only
+  place that wires in the real browser objects.
 - Input adapters call the engine's public API (`beginStroke`, `addPoint`, `beginShape`,
   `setSelection`, `beginMove`, …) and a small `ViewController` interface (`panBy`, `zoomBy`,
   `rotateBy`). They never mutate the document directly. Hand input will plug in at the same seams,
@@ -122,13 +136,15 @@ Dependency rules:
 
 ## 5. State ownership
 
-| State                                                            | Owner            | Why                                                               |
-| ---------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------- |
-| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`  | High-volume data; must not cause React renders                    |
-| View transform (zoom, pan, rotation), viewport size              | `viewStore`      | Changes at input rate; renderer reads it imperatively             |
-| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`    | UI state shared across components; selector-based subscriptions   |
-| Pointer position readout                                         | `pointerReadout` | Updated at input rate; written straight to the DOM                |
-| Canvas pixels                                                    | `CanvasRenderer` | Imperative, cached, driven by engine, view and background changes |
+| State                                                            | Owner                         | Why                                                               |
+| ---------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------- |
+| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`               | High-volume data; must not cause React renders                    |
+| View transform (zoom, pan, rotation), viewport size              | `viewStore`                   | Changes at input rate; renderer reads it imperatively             |
+| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`                 | UI state shared across components; selector-based subscriptions   |
+| Pointer position readout                                         | `pointerReadout`              | Updated at input rate; written straight to the DOM                |
+| Canvas pixels                                                    | `CanvasRenderer`              | Imperative, cached, driven by engine, view and background changes |
+| Camera, tracker, preferences, recording, playback status         | `HandTrackingSession.store`   | Discrete changes; React subscribes with selectors                 |
+| Latest analysed hands (per camera frame)                         | `session.frame` (`LiveValue`) | Camera rate; the overlay redraws on rAF, panels sample at 4–10 Hz |
 
 The engine exposes two notification channels on purpose:
 
@@ -156,7 +172,10 @@ See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 4. View changes either rebuild the bake immediately (when the last rebuild took ≤ 6 ms) or reuse the
    transformed bitmap and rebuild once the view settles (an adaptive policy with measured cost).
 
-## 7. Real-time pipeline for hand tracking (planned, iteration 3)
+## 7. Real-time pipeline for hand tracking
+
+Implemented in iteration 3 up to the analysed hands; the filter → gesture → engine step arrives in
+iterations 4–5. Details, maths and measurements: [`computer-vision.md`](computer-vision.md).
 
 ```mermaid
 sequenceDiagram
@@ -169,8 +188,8 @@ sequenceDiagram
     M->>W: ImageBitmap (transferred, zero-copy)
     W->>W: HandLandmarker.detectForVideo
     W-->>M: landmarks + timings
-    M->>M: filter → classify → state machine → engine
-    M->>R: mark dirty
+    M->>M: identity → hand model → LiveValue (preview, panel)
+    M-->>R: (iteration 5) filter → gestures → engine, mark dirty
   else worker busy
     M->>M: drop frame (latest-frame-wins), count it
   end
@@ -179,8 +198,15 @@ sequenceDiagram
 
 - **Latest-frame-wins.** At most one frame is in flight, so stale frames can never queue up and
   latency stays bounded under load.
-- **Rendering is decoupled from tracking.** Tracking marks the canvas dirty, and rendering happens at
-  the display refresh rate whatever the inference rate.
+- **Stall guard.** A frame with no answer after 5 s is abandoned, so a lost message cannot freeze
+  tracking.
+- **Rendering is decoupled from tracking.** Tracking publishes results, and drawing happens at the
+  display refresh rate whatever the inference rate.
+- **Assets are local.** The WASM runtime is served from the installed npm package by a Vite
+  plugin (`vite/mediapipeAssets.ts`) and the model from `public/models/` after a checksum-verified
+  download, so tracking works offline and versions can never drift from a CDN.
+- **No telemetry.** A fetch guard in the worker and a `connect-src 'self'` CSP block MediaPipe's
+  built-in usage-metrics upload.
 
 ## 8. Technology choices
 
@@ -193,5 +219,5 @@ sequenceDiagram
 | Icons / font  | Lucide React, Inter (bundled)                | No CDN requests, so it works offline                         |
 | 2D rendering  | Canvas 2D                                    | Vector model, raster cache                                   |
 | Tests         | Vitest 5, Testing Library, jsdom             | Canvas stubbed with a recording context                      |
-| Hand tracking | MediaPipe Tasks Vision _(iteration 3)_       | Apache-2.0                                                   |
+| Hand tracking | MediaPipe Tasks Vision 1.4.0 in a Web Worker | Apache-2.0; model and WASM served locally                    |
 | 3D            | Three.js / React Three Fiber _(iteration 9)_ |                                                              |

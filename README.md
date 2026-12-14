@@ -8,15 +8,18 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 2 of 11.** The 2D drawing studio works today
-> with mouse, pen and touch: an infinite zoomable, rotatable canvas, brushes, shapes and
-> selection. Hand tracking, gestures, AR and 3D modes are planned and **not yet implemented**.
-> See [ROADMAP.md](ROADMAP.md) for exactly what exists and what is next.
+> **Project status: early development, iteration 3 of 11.** The 2D drawing studio works with
+> mouse, pen and touch, and the webcam pipeline now tracks up to two hands locally with a live
+> skeleton preview and debug panel. **Drawing with your hands is not implemented yet**: filtering
+> and gestures arrive in iterations 4 and 5. See [ROADMAP.md](ROADMAP.md) for exactly what exists
+> and what is next.
 
-![AirCanvas workspace in iteration 2: shapes, pencil hatching, marker waves and a selected sun](docs/images/workspace-iteration-2.png)
+![AirCanvas in iteration 3: pen strokes on the canvas, a floating camera preview tracking two hands, and the hand-tracking panel](docs/images/workspace-iteration-3.png)
 
-<sub>Screenshot of the running application (iteration 2, headless Chromium, 1440×860). The sun was
-drawn with the ellipse and line tools and is selected with a marquee.</sub>
+<sub>Screenshot of the running application (iteration 3, headless Chromium, 1440×860). The "camera"
+is Chromium's fake webcam playing MediaPipe's Apache-2.0 test photo `right_hands.jpg`, not a
+physical webcam; the skeletons are the app's real tracking output. Auto chose the CPU because
+WebGL is software-rendered in this environment.</sub>
 
 ## Features
 
@@ -48,9 +51,29 @@ drawn with the ellipse and line tools and is selected with a marquee.</sub>
   is HiDPI, and the canvas does no work while idle.
 - **Keyboard first:** shortcuts for every tool, view and edit action, plus a built-in reference (`?`).
 
+#### Hand tracking (iteration 3)
+
+- **Local webcam tracking:** MediaPipe Hand Landmarker finds 21 landmarks on up to two hands, in a
+  Web Worker so the UI never waits for inference. The model and runtime are served from your own
+  machine; nothing is downloaded at run time.
+- **Camera controls:** device and resolution choice, mirrored preview, and clear messages for a
+  blocked, missing, busy or unplugged camera, with Windows-specific advice.
+- **Floating preview:** drag it, resize it, minimise or hide it, with a colour-coded skeleton per
+  hand and optional landmark numbers. Tracking continues while it is hidden.
+- **Hand model:** stable ids for each hand (through crossings and brief dropouts), smoothed
+  handedness, finger extension, palm orientation and a size-independent pinch measure.
+- **Debug panel:** live hand cards, a 21-point landmark table, and measured pipeline timings
+  (inference, frame → hands, capture → hands, dropped frames). These are not end-to-end latency.
+- **Inference device:** Auto picks the WebGL GPU path, or the CPU when WebGL is software-rendered
+  (measured to be much faster there); GPU and CPU can be forced for comparison.
+- **Landmark recording:** save sessions as JSON (coordinates only, never images) and play them
+  back through the same pipeline.
+- **Privacy guard:** MediaPipe's built-in usage-metrics upload is blocked, and the panel counts
+  blocked requests.
+
 ### Planned
 
-Webcam hand tracking (MediaPipe, 21 landmarks, two hands) · gesture state machine (pinch to draw,
+Gesture state machine (pinch to draw,
 fist to pan, open palm for a radial menu) · One Euro filtering · two-handed zoom and rotation ·
 layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
 3D spatial drawing · smart shape recognition · replay and timelapse · calibration wizard ·
@@ -67,6 +90,7 @@ browser (Chrome, Edge, Firefox or Safari).
 git clone https://github.com/Dragontory/AirCanvas.git
 cd AirCanvas
 npm install
+npm run setup:model
 npm run dev
 ```
 
@@ -76,10 +100,16 @@ npm run dev
 git clone https://github.com/Dragontory/AirCanvas.git
 cd AirCanvas
 npm install
+npm run setup:model
 npm run dev
 ```
 
 Then open the URL Vite prints (normally <http://localhost:5173>).
+
+`npm run setup:model` downloads the 7.8 MB MediaPipe hand model once and verifies its SHA-256
+checksum (the binary is not committed). After that everything works offline. Drawing works without
+the model; only hand tracking needs it. Behind a proxy, download the URL in
+`src/tracking/modelManifest.json` with a browser and run `npm run setup:model -- --from <file>`.
 
 To build and serve an optimised production bundle:
 
@@ -95,6 +125,14 @@ left rail, then adjust its size, opacity and colour in the inspector on the righ
 also holds the canvas background and grid settings. Scroll to pan, hold Ctrl (⌘ on macOS) and
 scroll to zoom, and hold Alt and scroll to rotate. The zoom and rotation controls sit at the
 bottom right.
+
+### Hand tracking
+
+Press `C` or the camera button in the top bar and allow camera access. The preview window shows
+the camera with a skeleton on each tracked hand; the **Hand tracking** tab of the side panel (also
+opened by the tracking readout in the status bar) holds the camera, tracker, hand, performance,
+landmark and recording sections. Use the camera on `http://localhost`: browsers block cameras on
+plain-HTTP network addresses. Hands do not draw yet; that arrives in iteration 5.
 
 ### Keyboard shortcuts
 
@@ -119,6 +157,7 @@ bottom right.
 | Reset view (100%, no rotation)      | `Ctrl+0`                         | `⌘0`               |
 | Zoom to fit drawing                 | `Shift+1`                        | `⇧1`               |
 | Toggle side panel                   | `Ctrl+\`                         | `⌘\`               |
+| Start / stop the camera             | `C`                              | same               |
 | Toggle fullscreen                   | `F`                              | `F`                |
 | Shortcut reference                  | `?`                              | `?`                |
 
@@ -126,16 +165,19 @@ While drawing a shape, hold `Shift` to constrain it and `Alt` (`⌥`) to draw fr
 
 ## Architecture
 
-All processing happens in the browser. Hand tracking will run MediaPipe's Hand Landmarker via
-WebAssembly in a Web Worker, so there is no server, no frame streaming, and exactly one owner of the
-camera. The reasoning, including why a Python/FastAPI backend was considered and rejected, is in
+All processing happens in the browser. Hand tracking runs MediaPipe's Hand Landmarker via
+WebAssembly (with an optional WebGL GPU delegate) in a Web Worker, so there is no server, no frame
+streaming, and exactly one owner of the camera. The reasoning, including why a Python/FastAPI backend was considered and rejected, is in
 [docs/architecture.md](docs/architecture.md).
 
 ```mermaid
 flowchart LR
   Pointer["Pointer + wheel input<br/>mouse · pen · touch"] --> Engine
   Pointer --> View["View store<br/>zoom · pan · rotation"]
-  Hands["Hand input<br/>(planned)"] -.-> Engine
+  Camera["Webcam"] -- "ImageBitmap" --> Worker["Tracking worker<br/>MediaPipe Hand Landmarker"]
+  Worker -- "landmarks" --> Session["Hand session<br/>identity · hand model"]
+  Session --> Preview["Camera preview + debug panel"]
+  Session -. "gestures (iteration 5)" .-> Engine
   Engine["Drawing engine<br/>document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
   View --> Renderer
   Engine -- "discrete snapshots" --> UI["React UI"]
@@ -146,14 +188,15 @@ flowchart LR
 
 ### Tech stack
 
-| Area      | Technology                                                                           |
-| --------- | ------------------------------------------------------------------------------------ |
-| UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)       |
-| State     | Zustand 5 (UI state) + framework-free drawing engine (document state)                |
-| Rendering | Canvas 2D: incremental bake cache, adaptive re-rasterisation under view transforms   |
-| Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom           |
-| CI        | GitHub Actions on Ubuntu and Windows                                                 |
-| Planned   | MediaPipe Tasks Vision, Three.js / React Three Fiber, IndexedDB, optional Python lab |
+| Area      | Technology                                                                         |
+| --------- | ---------------------------------------------------------------------------------- |
+| UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)     |
+| State     | Zustand 5 (UI state) + framework-free drawing engine (document state)              |
+| Rendering | Canvas 2D: incremental bake cache, adaptive re-rasterisation under view transforms |
+| Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom         |
+| CI        | GitHub Actions on Ubuntu and Windows                                               |
+| Tracking  | MediaPipe Tasks Vision 1.4 (WASM / WebGL) in a Web Worker, local model and runtime |
+| Planned   | Three.js / React Three Fiber, IndexedDB, optional Python lab                       |
 
 ### Project structure
 
@@ -165,34 +208,54 @@ src/
   engine/      Stroke model, brushes, shapes, hit testing, commands, history, selection
   render/      Canvas renderer, background/grid, paths, pencil texture, HiDPI sizing
   input/       Pointer and wheel → engine and view (one session per gesture)
+  camera/      Camera manager, error classification, resolutions, video frame source
+  tracking/    Tracking worker and its core, worker client, session, stats, privacy guard
+  hands/       Landmark topology, hand model, identity tracking, recording format
   state/       Zustand editor and view stores, tool model, palette, pointer readout
   components/  UI: layout, canvas, inspector, dialogs, primitives
   hooks/       Fullscreen, keyboard shortcuts, draft inputs, unload guard
-  test/        Test setup, recording canvas stub, fixtures
+  test/        Test setup, canvas stub, fake camera and worker, synthetic and real hand fixtures
 docs/          Technical documentation
+scripts/       setup-model.mjs (model download with checksum)
+vite/          Vite plugin serving the MediaPipe WASM runtime locally
 ```
 
 ## Development
 
-| Script               | Purpose                                 |
-| -------------------- | --------------------------------------- |
-| `npm run dev`        | Start the dev server with hot reload    |
-| `npm test`           | Run the test suite once                 |
-| `npm run test:watch` | Run tests in watch mode                 |
-| `npm run check`      | Typecheck, lint, format check and tests |
-| `npm run build`      | Typecheck and build to `dist/`          |
-| `npm run format`     | Format all files with Prettier          |
+| Script                | Purpose                                 |
+| --------------------- | --------------------------------------- |
+| `npm run dev`         | Start the dev server with hot reload    |
+| `npm run setup:model` | Download and verify the hand model      |
+| `npm test`            | Run the test suite once                 |
+| `npm run test:watch`  | Run tests in watch mode                 |
+| `npm run check`       | Typecheck, lint, format check and tests |
+| `npm run build`       | Typecheck and build to `dist/`          |
+| `npm run format`      | Format all files with Prettier          |
 
 ## Documentation
 
 - [Architecture](docs/architecture.md): system design, tracking decision record, module boundaries
 - [Drawing engine](docs/drawing-engine.md): data model, coordinate systems and view transform,
   smoothing, hit testing, compositing, caching
+- [Computer vision](docs/computer-vision.md): camera, frame pipeline, landmarks, hand model,
+  identity, metrics, privacy, assets and licences, recording format, Windows troubleshooting
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
 - [Roadmap](ROADMAP.md): iteration plan and progress
 
-## Known limitations (iteration 2)
+## Privacy
 
+Webcam frames are processed in your browser and never uploaded; AirCanvas has no server. The
+MediaPipe library contains a usage-metrics logger (it sends usage information, not images, to
+Google about once a minute); AirCanvas blocks it inside the tracking worker and with a
+`connect-src 'self'` Content-Security-Policy, and shows the number of blocked requests in the
+panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
+Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
+
+## Known limitations (iteration 3)
+
+- Hands are tracked but do not draw yet; gestures arrive in iteration 5.
+- Hand tracking has been verified with Chromium's fake camera (still photos), **not yet with a
+  physical webcam**. Performance on real Windows hardware has not been measured.
 - Drawings are not saved. The browser warns before you leave a page with strokes on it.
   Autosave arrives in iteration 7.
 - No export yet (iteration 7).
@@ -211,6 +274,8 @@ docs/          Technical documentation
 - **PowerShell says running scripts is disabled:** run
   `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use `npm.cmd` instead of `npm`.
 - **Port 5173 is already in use:** Vite picks the next free port automatically; use the URL it prints.
+- **Camera or tracking problems:** see the
+  [Windows troubleshooting table](docs/computer-vision.md#windows-troubleshooting).
 
 ## License
 
