@@ -1,3 +1,5 @@
+import { GESTURE_LABELS, type GestureKind } from '../gestures/gestures';
+import type { NormalizedRect } from '../gestures/interactionRegion';
 import type { CursorPoint, HandCursor } from '../hands/handCursor';
 import { FINGERTIPS, HAND_CONNECTIONS, LANDMARK } from '../hands/landmarks';
 import { conditionStroke } from '../signal/strokeConditioner';
@@ -20,6 +22,40 @@ export interface HandOverlayOptions {
   readonly showLandmarkIds: boolean;
   /** Draw each hand's raw and filtered cursor path (developer overlay). */
   readonly showCursorTrails: boolean;
+  /**
+   * The interaction region (the part of the image mapped onto the canvas), in displayed
+   * normalised coordinates, or null when hand control is off.
+   */
+  readonly region?: NormalizedRect | null;
+}
+
+/** The gesture to name next to each hand: the controller's debounced one, else the raw one. */
+function gestureFor(hand: AnalyzedHand, frame: AnalyzedFrame): GestureKind | null {
+  const control = frame.control;
+  if (control !== null && control.handId === hand.tracked.id) {
+    return control.gesture;
+  }
+  return hand.gesture;
+}
+
+/** The region box: dashed, with a caption, so users can see where to keep their hand. */
+function drawRegion(
+  context: CanvasRenderingContext2D,
+  region: NormalizedRect,
+  options: HandOverlayOptions,
+): void {
+  context.globalAlpha = 0.7;
+  context.strokeStyle = '#ffffff';
+  context.lineWidth = 1;
+  context.setLineDash([4, 3]);
+  context.strokeRect(
+    region.x * options.width + 0.5,
+    region.y * options.height + 0.5,
+    region.width * options.width - 1,
+    region.height * options.height - 1,
+  );
+  context.setLineDash([]);
+  context.globalAlpha = 1;
 }
 
 /** Pinch ratios below this draw the thumb–index link; it fades in as the fingers close. */
@@ -40,6 +76,7 @@ function toScreen(
 function drawHand(
   context: CanvasRenderingContext2D,
   hand: AnalyzedHand,
+  gesture: GestureKind | null,
   options: HandOverlayOptions,
 ): void {
   const color = handColor(hand.tracked.id);
@@ -95,10 +132,11 @@ function drawHand(
     });
   }
 
-  // Label below the wrist: id and smoothed handedness.
+  // Label below the wrist: id, smoothed handedness and the recognised gesture.
   const wrist = points[LANDMARK.wrist];
   if (wrist !== undefined) {
-    const label = `#${hand.tracked.id} ${hand.tracked.handedness === 'left' ? 'L' : 'R'}`;
+    const named = gesture === null || gesture === 'none' ? '' : ` · ${GESTURE_LABELS[gesture]}`;
+    const label = `#${hand.tracked.id} ${hand.tracked.handedness === 'left' ? 'L' : 'R'}${named}`;
     context.font = '600 11px "Inter Variable", system-ui, sans-serif';
     const textWidth = context.measureText(label).width;
     const x = Math.min(Math.max(wrist.x - textWidth / 2 - 5, 2), options.width - textWidth - 12);
@@ -196,8 +234,11 @@ export function drawHandOverlay(
   if (frame === null) {
     return;
   }
+  if (options.region !== undefined && options.region !== null) {
+    drawRegion(context, options.region, options);
+  }
   for (const hand of frame.hands) {
-    drawHand(context, hand, options);
+    drawHand(context, hand, gestureFor(hand, frame), options);
   }
   if (options.showCursorTrails) {
     for (const hand of frame.hands) {

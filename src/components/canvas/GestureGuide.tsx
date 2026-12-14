@@ -1,0 +1,76 @@
+import { Hand, X } from 'lucide-react';
+import { useTrackingState } from '../../app/trackingContext';
+import { useEditorStore } from '../../state/editorStore';
+import { Kbd } from '../ui/Kbd';
+
+interface GuideEntry {
+  readonly gesture: string;
+  readonly how: string;
+  readonly action: string;
+}
+
+const ENTRIES: readonly GuideEntry[] = [
+  { gesture: 'Point', how: 'Index finger up', action: 'Move the cursor' },
+  {
+    gesture: 'Pinch',
+    how: 'Thumb and index together',
+    action: 'Draw, or press with the current tool',
+  },
+  { gesture: 'Two fingers', how: 'Index and middle up, hold', action: 'Erase' },
+  { gesture: 'Fist', how: 'Close your hand, hold', action: 'Grab and pan the canvas' },
+];
+
+/**
+ * A compact, non-modal reference card for the gestures. It floats over the canvas instead of
+ * opening as a dialog, because a dialog would block the canvas and could not be closed by hand.
+ */
+export function GestureGuide() {
+  const open = useEditorStore((state) => state.gestureGuideOpen);
+  const close = useEditorStore((state) => state.closeGestureGuide);
+  const enabled = useTrackingState((state) => state.preferences.gestures.enabled);
+  if (!open) {
+    return null;
+  }
+  return (
+    <section
+      aria-label="Gesture guide"
+      className="pointer-events-auto absolute bottom-3 left-3 z-10 w-[272px] rounded-xl border border-line-strong bg-panel/95 p-3 text-[11px] shadow-xl shadow-black/40 backdrop-blur"
+    >
+      <header className="mb-2 flex items-center gap-1.5">
+        <Hand size={13} strokeWidth={2} className="text-accent-strong" aria-hidden="true" />
+        <h2 className="flex-1 text-xs font-semibold text-ink">Gestures</h2>
+        <button
+          type="button"
+          aria-label="Close gesture guide"
+          className="flex size-5 items-center justify-center rounded text-ink-3 hover:bg-hover hover:text-ink"
+          onClick={close}
+        >
+          <X size={12} strokeWidth={2} aria-hidden="true" />
+        </button>
+      </header>
+      {!enabled && (
+        <p className="mb-2 rounded-md bg-pressed px-2 py-1 text-ink-2">
+          Hand control is off. Turn it on in the Gestures section of Hand tracking.
+        </p>
+      )}
+      <dl className="flex flex-col gap-1.5">
+        {ENTRIES.map((entry) => (
+          <div key={entry.gesture} className="grid grid-cols-[84px_1fr] gap-x-2">
+            <dt className="font-medium text-ink">{entry.gesture}</dt>
+            <dd className="text-ink-2">
+              {entry.action}
+              <span className="block text-[10px] text-ink-3">{entry.how}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 border-t border-line pt-2 text-[10px] leading-snug text-ink-3">
+        Losing the hand for more than half a second ends the stroke: open your fingers, then pinch
+        again. Open palm and thumbs up are recognised but have no action yet.
+      </p>
+      <p className="mt-1.5 text-[10px] text-ink-3">
+        <Kbd>G</Kbd> shows or hides this guide.
+      </p>
+    </section>
+  );
+}

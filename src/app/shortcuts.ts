@@ -18,7 +18,8 @@ export type ShortcutAction =
   | { readonly type: 'toggle-fullscreen' }
   | { readonly type: 'toggle-inspector' }
   | { readonly type: 'show-shortcuts' }
-  | { readonly type: 'toggle-camera' };
+  | { readonly type: 'toggle-camera' }
+  | { readonly type: 'toggle-gesture-guide' };
 
 /**
  * A key combination. `key` is compared case-insensitively against `KeyboardEvent.key`.
@@ -261,6 +262,13 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     action: { type: 'toggle-camera' },
     chords: [{ key: 'c' }],
     description: 'Start or stop the camera',
+    group: 'Camera',
+  },
+  {
+    id: 'toggle-gesture-guide',
+    action: { type: 'toggle-gesture-guide' },
+    chords: [{ key: 'g' }],
+    description: 'Show or hide the gesture guide',
     group: 'Camera',
   },
 ];

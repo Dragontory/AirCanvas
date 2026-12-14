@@ -58,6 +58,8 @@ export interface EditorState {
   readonly inspectorOpen: boolean;
   readonly sidePanelTab: SidePanelTab;
   readonly openDialog: DialogId | null;
+  /** The floating gesture reference card (not a dialog: it must not block the canvas). */
+  readonly gestureGuideOpen: boolean;
 }
 
 /** Actions are closures over the store, so they are typed as properties and safe to detach. */
@@ -82,6 +84,8 @@ export interface EditorActions {
   readonly showSidePanelTab: (tab: SidePanelTab) => void;
   readonly showDialog: (dialog: DialogId) => void;
   readonly closeDialog: () => void;
+  readonly toggleGestureGuide: () => void;
+  readonly closeGestureGuide: () => void;
 }
 
 export type EditorStore = EditorState & EditorActions;
@@ -107,6 +111,7 @@ export function createInitialEditorState(): EditorState {
     inspectorOpen: true,
     sidePanelTab: 'properties',
     openDialog: null,
+    gestureGuideOpen: false,
   };
 }
 
@@ -138,10 +143,11 @@ export function selectEffectiveTool(state: EditorState): ToolId {
  * Shapes are drawn with the pen brush using the shape tool's own size and opacity.
  */
 export function selectStrokeStyle(state: EditorState): StrokeStyle | null {
-  const tool = state.tool;
-  if (!isStyledTool(tool)) {
-    return null;
-  }
+  return isStyledTool(state.tool) ? selectToolStyle(state, state.tool) : null;
+}
+
+/** The style a stroke with `tool` would use (e.g. the eraser for the two-finger gesture). */
+export function selectToolStyle(state: EditorState, tool: StyledToolId): StrokeStyle {
   const settings = state.toolSettings[tool];
   return {
     brush: isBrushTool(tool) ? tool : 'pen',
@@ -225,6 +231,12 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     },
     renameDrawing: (name) => {
       set({ drawingName: sanitizeDrawingName(name) });
+    },
+    toggleGestureGuide: () => {
+      set((state) => ({ gestureGuideOpen: !state.gestureGuideOpen }));
+    },
+    closeGestureGuide: () => {
+      set({ gestureGuideOpen: false });
     },
     toggleInspector: () => {
       set((state) => ({ inspectorOpen: !state.inspectorOpen }));

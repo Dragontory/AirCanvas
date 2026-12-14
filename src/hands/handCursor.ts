@@ -5,7 +5,7 @@ import {
   type SmoothingSettings,
 } from '../signal/smoothing';
 import type { TrackedHand } from './handIdentity';
-import { LANDMARK } from './landmarks';
+import { LANDMARK, PALM_LANDMARKS } from './landmarks';
 
 /** A point in normalised image coordinates (unmirrored, [0, 1] across width and height). */
 export interface CursorPoint {
@@ -20,6 +20,8 @@ export interface HandCursor {
   readonly raw: CursorPoint;
   /** The index fingertip after smoothing. */
   readonly filtered: CursorPoint;
+  /** The palm centre (wrist and finger bases) after smoothing: the grip point for panning. */
+  readonly palm: CursorPoint;
   /** Recent positions, oldest first (for the developer overlay). */
   readonly rawTrail: readonly CursorPoint[];
   readonly filteredTrail: readonly CursorPoint[];
@@ -36,6 +38,7 @@ export const DEFAULT_HAND_CURSOR_OPTIONS: HandCursorOptions = { trailMs: 1000, r
 
 interface CursorState {
   readonly filter: SignalFilter;
+  readonly palmFilter: SignalFilter;
   lastTime: number;
   rawTrail: CursorPoint[];
   filteredTrail: CursorPoint[];
@@ -109,6 +112,7 @@ export class HandCursorTracker {
       if (state === undefined) {
         state = {
           filter: createSmoothingFilter(this.settings),
+          palmFilter: createSmoothingFilter(this.settings),
           lastTime: timestamp,
           rawTrail: [],
           filteredTrail: [],
@@ -119,6 +123,18 @@ export class HandCursorTracker {
       const [fx, fy] = state.filter.filter([tip.x * aspect, tip.y], timestamp);
       const raw: CursorPoint = { x: tip.x, y: tip.y, t: timestamp };
       const filtered: CursorPoint = { x: fx! / aspect, y: fy!, t: timestamp };
+      const palmPoints = PALM_LANDMARKS.map((index) => hand.observation.landmarks[index]);
+      let palmX = 0;
+      let palmY = 0;
+      for (const point of palmPoints) {
+        palmX += point?.x ?? tip.x;
+        palmY += point?.y ?? tip.y;
+      }
+      const [px, py] = state.palmFilter.filter(
+        [(palmX / palmPoints.length) * aspect, palmY / palmPoints.length],
+        timestamp,
+      );
+      const palm: CursorPoint = { x: px! / aspect, y: py!, t: timestamp };
       state.rawTrail = trim([...state.rawTrail, raw], timestamp, this.options.trailMs);
       state.filteredTrail = trim(
         [...state.filteredTrail, filtered],
@@ -128,6 +144,7 @@ export class HandCursorTracker {
       result.set(hand.id, {
         raw,
         filtered,
+        palm,
         rawTrail: state.rawTrail,
         filteredTrail: state.filteredTrail,
       });

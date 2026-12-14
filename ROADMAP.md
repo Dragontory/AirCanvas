@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **4 of 11 — complete**, awaiting review                            |
-| Next iteration     | 5 — Gesture engine and hands-free drawing                          |
-| Approx. completion | ~36%                                                               |
+| Current iteration  | **5 of 11 — complete**, awaiting review                            |
+| Next iteration     | 6 — Radial menu and two-handed interaction                         |
+| Approx. completion | ~45%                                                               |
 | Last updated       | 2026-12-13                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -30,8 +30,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 2   | Canvas viewport and complete 2D toolset          | ✅ Complete |
 | 3   | Camera pipeline and hand tracking                | ✅ Complete |
 | 4   | Signal processing and stroke smoothing           | ✅ Complete |
-| 5   | Gesture engine and hands-free drawing            | ⏳ Next     |
-| 6   | Radial menu and two-handed interaction           | Planned     |
+| 5   | Gesture engine and hands-free drawing            | ✅ Complete |
+| 6   | Radial menu and two-handed interaction           | ⏳ Next     |
 | 7   | Layers, projects, persistence and export         | Planned     |
 | 8   | AR drawing mode and smart shape recognition      | Planned     |
 | 9   | Spatial (3D) drawing mode                        | Planned     |
@@ -131,19 +131,42 @@ Hand-off to iteration 5: `HandCursor.filtered` is the input for gestures, and `S
 (push/finish) plus `simplifyStroke` turn the cursor into a committed stroke. Only the overlay uses
 the conditioner so far.
 
-## 5. Gesture engine and hands-free drawing
+## 5. Gesture engine and hands-free drawing ✅
 
 **Goal:** draw, erase and pan with gestures through a robust state machine.
 
-- [ ] Geometric classifier (palm-normalised distances, joint angles, extension states, orientation)
-- [ ] Gestures: point (hover), pinch (draw), two-finger (erase), fist (pan), open palm, thumbs up
-- [ ] State machine: NO_HAND, HOVERING, DRAWING, ERASING, PANNING, TRACKING_LOST, …
-- [ ] Hysteresis (separate pinch engage/release thresholds), debouncing, hold durations, cooldowns, priorities
-- [ ] Never draw across tracking loss; no connecting lines when switching gestures
-- [ ] Calibrated interaction region mapping camera space → canvas (mirror-correct)
-- [ ] Hand cursor with brush preview and hold-progress indicators; gesture reference panel
-- [ ] Synthetic landmark fixtures and gesture-sequence tests (rapid switching, low confidence, dropouts)
-- [ ] `docs/gesture-recognition.md`
+- [x] Geometric classifier on palm-normalised features (finger extension from joint angles, pinch
+      ratio, index reach, thumb direction); priority rules with a dead band; checked on the five
+      real MediaPipe fixtures. `indexReach` separates pinch from fist (real fist: pinch ratio 0.32)
+- [x] Gestures: point (hover), pinch (draw / press with the current tool), two fingers (erase with
+      the eraser's settings), fist (pan, gripping the filtered palm centre); open palm and thumbs
+      up recognised and shown, actions in iteration 6
+- [x] State machine for the controlling hand (lowest visible id, keeps control while briefly
+      lost): no-hand, hovering, drawing, erasing, panning, tracking-lost
+- [x] Hysteresis (pinch engages < 0.35, releases > 0.49), 40 ms confirmation back-dated to the
+      pinch start, 200 ms erase hold (configurable), 120 ms pan hold, 60 ms release debounce,
+      150 ms switch cooldown, 80 ms label debounce, confidence floor
+- [x] Tracking loss: gaps ≤ 100 ms bridged, longer gaps end the stroke (a new one starts if the
+      pinch is still held), > 500 ms resets and requires a fresh pinch (also on hand entry)
+- [x] Release-hook removal: samples held back while the gesture is uncertain, dropped on release
+      (at most 150 ms)
+- [x] Interaction region in displayed (mirrored) coordinates with the viewport's aspect: Reach
+      slider, centre on my hand, reset; drawn in the preview
+- [x] Tool sessions shared by mouse and hands (`input/toolSessions.ts`); input lock so one device
+      acts at a time; hand strokes conditioned by centripetal Catmull-Rom
+- [x] Hand cursor layer: brush-sized ring, hold-progress arc, provisional tail, edge pinning, hints;
+      gesture in the status bar, preview labels and hand cards; Gestures section (hand control,
+      pinch sensitivity with live ratio, erase hold, reach); floating gesture guide (`G`)
+- [x] Scripted gesture sequences played through the real session: rapid switching, low
+      confidence, dropouts, disappearance mid-stroke, two hands crossing; 539 tests
+- [x] `docs/gesture-recognition.md`
+- [ ] Physical-webcam verification of the gestures and pinch thresholds: **not done** (synthetic
+      playback in headless Chromium only; see `docs/testing.md`, iteration 5 log, part C)
+
+Hand-off to iteration 6: `GestureMachine` already classifies open palm and thumbs up, and its
+`hold` progress and `InteractionState` are ready for `menu-open`. The second hand is tracked and
+labelled in `AnalyzedFrame` but has no action yet. Two-hand gestures need a controller for a hand
+pair alongside the single-hand machine.
 
 ## 6. Radial menu and two-handed interaction
 
@@ -224,3 +247,9 @@ the conditioner so far.
 | 2026-12-13 | One Euro speed from raw samples, seeded on the first interval            | Estimate-based speed is biased by 1 + lag/Δt; seeding cuts post-dropout error 7.9 → 4.6 px |
 | 2026-12-13 | Centripetal (α = 0.5) Catmull-Rom with corner detection for hand strokes | Passes through samples, no loops at uneven spacing, sharp corners stay sharp               |
 | 2026-12-13 | Benchmark results generated into the repo and checked by a test          | Published numbers always match the code; nothing typed in by hand                          |
+| 2026-12-13 | Pinch = press with the current tool; tool sessions shared with the mouse | One implementation per tool; shapes, select and pan work by hand with no extra code        |
+| 2026-12-13 | Pinch also requires the index finger away from the palm (`indexReach`)   | A real fist has a pinch ratio of 0.32: fingertip distance alone reads fists as pinches     |
+| 2026-12-13 | Gesture state machine runs in the tracking session                       | Recordings drive gestures exactly like the camera; tests use the real pipeline             |
+| 2026-12-13 | Interaction region in displayed coordinates with the viewport's aspect   | Mirror-correct mapping that follows the preview; uniform scale keeps circles round         |
+| 2026-12-13 | Uncertain samples held back and dropped on release (≤ 150 ms)            | Removes the release hook without delaying committed ink by more than 150 ms                |
+| 2026-12-13 | Gesture guide is a floating card, not a dialog                           | A modal would block the canvas and could not be dismissed by hand                          |

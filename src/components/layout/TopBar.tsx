@@ -1,4 +1,5 @@
 import {
+  Hand,
   Keyboard,
   Maximize2,
   Minimize2,
@@ -39,6 +40,21 @@ function CameraButton() {
   );
 }
 
+/** Shows or hides the floating gesture guide; lit while it is open. */
+function GestureGuideButton() {
+  const open = useEditorStore((state) => state.gestureGuideOpen);
+  const toggle = useEditorStore((state) => state.toggleGestureGuide);
+  return (
+    <IconButton
+      icon={Hand}
+      label="Gesture guide"
+      shortcut={shortcutLabel('toggle-gesture-guide', apple)}
+      active={open}
+      onClick={toggle}
+    />
+  );
+}
+
 export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
   const engine = useEngine();
   const { canUndo, canRedo, undoLabel, redoLabel } = useEngineSnapshot();
@@ -75,6 +91,7 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
       <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
 
       <CameraButton />
+      <GestureGuideButton />
       <IconButton
         icon={Keyboard}
         label="Keyboard shortcuts"

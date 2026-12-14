@@ -7,6 +7,30 @@ import {
 } from '../camera/cameraManager';
 import { DEFAULT_CAMERA_RESOLUTION, type CameraResolutionId } from '../camera/resolutions';
 import type { FrameSource } from '../camera/videoFrameSource';
+import {
+  classifyGesture,
+  DEFAULT_THRESHOLDS,
+  type GestureThresholds,
+} from '../gestures/classifier';
+import { gestureFeatures, type GestureFeatures } from '../gestures/features';
+import {
+  GestureMachine,
+  machineConfig,
+  type GestureEvent,
+  type GestureUpdate,
+} from '../gestures/gestureMachine';
+import type { GestureKind } from '../gestures/gestures';
+import {
+  centeredOn,
+  DEFAULT_REGION,
+  toDisplayed,
+  type RegionSettings,
+} from '../gestures/interactionRegion';
+import {
+  DEFAULT_GESTURE_SETTINGS,
+  engageThresholds,
+  type GestureSettings,
+} from '../gestures/settings';
 import { HandCursorTracker, type HandCursor } from '../hands/handCursor';
 import { HandIdentityTracker, type TrackedHand } from '../hands/handIdentity';
 import { analyzeHand, type HandAnalysis } from '../hands/handModel';
@@ -42,6 +66,7 @@ export interface TrackingPreferences {
   readonly smoothing: SmoothingSettings;
   /** Developer overlay: raw and filtered cursor paths in the preview. */
   readonly showCursorTrails: boolean;
+  readonly gestures: GestureSettings;
 }
 
 export const DEFAULT_TRACKING_PREFERENCES: TrackingPreferences = {
@@ -53,6 +78,7 @@ export const DEFAULT_TRACKING_PREFERENCES: TrackingPreferences = {
   showLandmarkIds: false,
   smoothing: DEFAULT_SMOOTHING,
   showCursorTrails: true,
+  gestures: DEFAULT_GESTURE_SETTINGS,
 };
 
 export interface PlaybackInfo {
@@ -83,6 +109,15 @@ export interface AnalyzedHand {
   readonly analysis: HandAnalysis;
   /** The hand's cursor (index fingertip), raw and smoothed. */
   readonly cursor: HandCursor;
+  readonly features: GestureFeatures;
+  /** This frame's gesture classification (no debouncing). */
+  readonly gesture: GestureKind;
+}
+
+/** The gesture state machine's output for the hand that controls the canvas. */
+export interface HandControl extends GestureUpdate {
+  /** The controlling hand, which may be briefly out of view (state `tracking-lost`). */
+  readonly handId: number | null;
 }
 
 export interface AnalyzedFrame {
@@ -91,6 +126,8 @@ export interface AnalyzedFrame {
   readonly imageWidth: number;
   readonly imageHeight: number;
   readonly hands: readonly AnalyzedHand[];
+  /** Null while hand control is switched off. */
+  readonly control: HandControl | null;
 }
 
 export interface Percentiles {
@@ -126,6 +163,23 @@ export interface HandTrackingSessionDependencies {
   readonly playbackScheduler?: FrameScheduler;
 }
 
+/** Hand model, gesture features and this frame's gesture for one tracked hand. */
+export function analyzeTrackedHand(
+  tracked: TrackedHand,
+  cursor: HandCursor,
+  frame: { readonly imageWidth: number; readonly imageHeight: number },
+  thresholds: GestureThresholds = DEFAULT_THRESHOLDS,
+): AnalyzedHand {
+  const analysis = analyzeHand(tracked.observation, frame.imageWidth, frame.imageHeight);
+  const features = gestureFeatures(
+    tracked.observation,
+    analysis,
+    frame.imageWidth,
+    frame.imageHeight,
+  );
+  return { tracked, analysis, cursor, features, gesture: classifyGesture(features, thresholds) };
+}
+
 function percentiles(stats: RollingStats): Percentiles | null {
   const p50 = stats.percentile(50);
   const p95 = stats.percentile(95);
@@ -156,6 +210,9 @@ export class HandTrackingSession {
   private readonly tracker: TrackerClient;
   private readonly identity = new HandIdentityTracker();
   private readonly cursors = new HandCursorTracker(DEFAULT_SMOOTHING);
+  private readonly machine = new GestureMachine(machineConfig(DEFAULT_GESTURE_SETTINGS));
+  /** The hand whose gestures control the canvas. */
+  private controllerId: number | null = null;
   private readonly recorder = new LandmarkRecorder();
   private frameSource: FrameSource | null = null;
   private player: RecordingPlayer | null = null;
@@ -305,6 +362,49 @@ export class HandTrackingSession {
     this.updatePreferences({ showCursorTrails });
   }
 
+  /** Changes gesture settings. Switching hand control on or off ends any gesture in progress. */
+  setGestureSettings(patch: Partial<Omit<GestureSettings, 'region'>>): void {
+    const previous = this.state.preferences.gestures;
+    const gestures = { ...previous, ...patch };
+    this.updatePreferences({ gestures });
+    this.machine.setConfig(machineConfig(gestures));
+    if (gestures.enabled !== previous.enabled) {
+      this.resetControl();
+    }
+  }
+
+  setInteractionRegion(patch: Partial<RegionSettings>): void {
+    const gestures = this.state.preferences.gestures;
+    this.updatePreferences({ gestures: { ...gestures, region: { ...gestures.region, ...patch } } });
+  }
+
+  resetInteractionRegion(): void {
+    this.setInteractionRegion(DEFAULT_REGION);
+  }
+
+  /**
+   * Centres the interaction region on the controlling hand's palm (or the first hand's), so the
+   * position where the hand rests comfortably maps to the middle of the canvas. Returns false when
+   * no hand is visible.
+   */
+  centreRegionOnHand(): boolean {
+    const frame = this.frame.get();
+    const hand =
+      frame?.hands.find((candidate) => candidate.tracked.id === frame.control?.handId) ??
+      frame?.hands[0];
+    if (hand === undefined) {
+      return false;
+    }
+    const { gestures, mirror } = this.state.preferences;
+    this.updatePreferences({
+      gestures: {
+        ...gestures,
+        region: centeredOn(gestures.region, toDisplayed(hand.cursor.palm, mirror)),
+      },
+    });
+    return true;
+  }
+
   setPreviewVisible(previewVisible: boolean): void {
     this.store.setState({ previewVisible });
   }
@@ -346,6 +446,7 @@ export class HandTrackingSession {
       onLoop: () => {
         this.identity.reset();
         this.cursors.reset();
+        this.resetControl();
       },
       ...(this.deps.playbackScheduler === undefined
         ? {}
@@ -497,15 +598,13 @@ export class HandTrackingSession {
       frame.imageWidth,
       frame.imageHeight,
     );
+    const { gestures } = this.state.preferences;
+    const thresholds = engageThresholds(gestures);
     const hands: AnalyzedHand[] = [];
     for (const tracked of update.hands) {
       const cursor = cursors.get(tracked.id);
       if (cursor !== undefined) {
-        hands.push({
-          tracked,
-          analysis: analyzeHand(tracked.observation, frame.imageWidth, frame.imageHeight),
-          cursor,
-        });
+        hands.push(analyzeTrackedHand(tracked, cursor, frame, thresholds));
       }
     }
     this.frame.set({
@@ -514,7 +613,37 @@ export class HandTrackingSession {
       imageWidth: frame.imageWidth,
       imageHeight: frame.imageHeight,
       hands,
+      control: gestures.enabled ? this.updateControl(frame.timestamp, hands) : null,
     });
+  }
+
+  /**
+   * Runs the gesture state machine for the controlling hand. The controller is the longest-tracked
+   * visible hand (lowest id). It keeps control while briefly out of view, so a stroke never jumps
+   * to the other hand; once the machine has forgotten it, another hand can take over.
+   */
+  private updateControl(time: number, hands: readonly AnalyzedHand[]): HandControl {
+    const visible = (id: number | null) => hands.find((hand) => hand.tracked.id === id);
+    let id = this.controllerId;
+    if (id !== null && visible(id) === undefined && !this.machine.engaged) {
+      id = null;
+    }
+    id ??= hands[0]?.tracked.id ?? null;
+    const events: GestureEvent[] = [];
+    if (id !== this.controllerId) {
+      if (this.controllerId !== null) {
+        events.push(...this.machine.reset(time).events);
+      }
+      this.controllerId = id;
+    }
+    const update = this.machine.update(time, visible(id)?.features ?? null);
+    return { ...update, events: [...events, ...update.events], handId: id };
+  }
+
+  /** Forgets the controlling hand and its gesture state (the input side ends its actions). */
+  private resetControl(): void {
+    this.machine.reset(this.now());
+    this.controllerId = null;
   }
 
   private resetTimings(): void {
@@ -527,6 +656,7 @@ export class HandTrackingSession {
   private resetFrameState(): void {
     this.identity.reset();
     this.cursors.reset();
+    this.resetControl();
     this.frame.set(null);
     this.cameraRate.reset();
     this.resetTimings();

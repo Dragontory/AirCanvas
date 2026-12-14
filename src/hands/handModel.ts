@@ -20,7 +20,7 @@ import {
 
 /**
  * Derived, frame-by-frame measurements of one hand. These are raw per-frame values: smoothing
- * (iteration 4) and hysteresis-based gesture decisions (iteration 5) build on top of them.
+ * (iteration 4) and hysteresis-based gesture decisions (`gestures/`) build on top of them.
  */
 export interface FingerState {
   readonly finger: FingerName;

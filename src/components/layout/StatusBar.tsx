@@ -5,6 +5,7 @@ import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
 import { useSampled, useTrackingSession, useTrackingState } from '../../app/trackingContext';
 import { contentBounds } from '../../engine/geometry';
+import { GESTURE_LABELS, INTERACTION_STATE_LABELS } from '../../gestures/gestures';
 import type { Vec2 } from '../../math/vec2';
 import { useEditorStore } from '../../state/editorStore';
 import { pointerReadout } from '../../state/pointerReadout';
@@ -83,6 +84,32 @@ function ToolSummary() {
 }
 
 /** Camera and tracking state; opens the hand-tracking panel. */
+/** The hand-control state and the gesture behind it, while hand control is running. */
+function GestureStatus() {
+  const session = useTrackingSession();
+  const text = useSampled(() => {
+    const control = session.frame.get()?.control ?? null;
+    if (control === null) {
+      return null;
+    }
+    const state = INTERACTION_STATE_LABELS[control.state];
+    return control.gesture === null || control.gesture === 'none'
+      ? state
+      : `${state} · ${GESTURE_LABELS[control.gesture]}`;
+  }, 100);
+  if (text === null) {
+    return null;
+  }
+  return (
+    <>
+      <span aria-label={`Gesture: ${text}`} className="text-ink-2">
+        {text}
+      </span>
+      <Separator />
+    </>
+  );
+}
+
 function TrackingStatus() {
   const session = useTrackingSession();
   const showTab = useEditorStore((state) => state.showSidePanelTab);
@@ -230,6 +257,7 @@ export function StatusBar() {
       <span>{plural(pointCount, 'point')}</span>
       {selectionCount > 0 && <span className="text-accent-strong">{selectionCount} selected</span>}
       <div className="flex-1" />
+      <GestureStatus />
       <TrackingStatus />
       <Separator />
       <PointerReadout />

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { HandCursorTracker } from '../hands/handCursor';
 import { HandIdentityTracker } from '../hands/handIdentity';
-import { analyzeHand } from '../hands/handModel';
 import { HAND_CONNECTIONS } from '../hands/landmarks';
 import type { HandObservation } from '../hands/landmarks';
 import { recordedCalls } from '../test/canvasStub';
 import { syntheticHand, translateHand } from '../test/syntheticHand';
-import type { AnalyzedFrame } from '../tracking/handTrackingSession';
+import { analyzeTrackedHand, type AnalyzedFrame } from '../tracking/handTrackingSession';
 import { drawHandOverlay, handColor, HAND_COLORS, type HandOverlayOptions } from './handOverlay';
 
 const OPTIONS: HandOverlayOptions = {
@@ -32,11 +31,13 @@ function analyzedFrames(sequence: readonly (readonly HandObservation[])[]): Anal
       timestamp,
       imageWidth: 640,
       imageHeight: 480,
-      hands: update.hands.map((tracked) => ({
-        tracked,
-        analysis: analyzeHand(tracked.observation, 640, 480),
-        cursor: cursorMap.get(tracked.id)!,
-      })),
+      hands: update.hands.map((tracked) =>
+        analyzeTrackedHand(tracked, cursorMap.get(tracked.id)!, {
+          imageWidth: 640,
+          imageHeight: 480,
+        }),
+      ),
+      control: null,
     };
   });
   return frame!;
@@ -64,7 +65,37 @@ describe('drawHandOverlay', () => {
     const calls = draw(analyzedFrame());
     expect(calls.filter((call) => call.method === 'lineTo')).toHaveLength(HAND_CONNECTIONS.length);
     expect(calls.filter((call) => call.method === 'arc')).toHaveLength(21);
-    expect(calls.find((call) => call.method === 'fillText')!.args[0]).toBe('#1 R');
+    // The synthetic hand is an open palm.
+    expect(calls.find((call) => call.method === 'fillText')!.args[0]).toBe('#1 R · Open palm');
+  });
+
+  it("names the controlling hand's debounced gesture, which may lag the raw one", () => {
+    const frame = analyzedFrame();
+    const controlled: AnalyzedFrame = {
+      ...frame,
+      control: {
+        handId: 1,
+        time: frame.timestamp,
+        state: 'drawing',
+        gesture: 'pinch',
+        rawGesture: 'open-palm',
+        action: 'draw',
+        hold: null,
+        blocked: null,
+        tentative: true,
+        events: [],
+      },
+    };
+    const label = draw(controlled).find((call) => call.method === 'fillText')!.args[0];
+    expect(label).toBe('#1 R · Pinch');
+  });
+
+  it('outlines the interaction region when one is given', () => {
+    const frame = analyzedFrame();
+    expect(draw(frame).some((call) => call.method === 'strokeRect')).toBe(false);
+    const region = { x: 0.1, y: 0.2, width: 0.5, height: 0.4 };
+    const rect = draw(frame, { region }).find((call) => call.method === 'strokeRect')!;
+    expect(rect.args.map(Number)).toEqual([40.5, 60.5, 199, 119]);
   });
 
   it('maps normalised coordinates to the overlay, mirrored when asked', () => {
@@ -81,7 +112,7 @@ describe('drawHandOverlay', () => {
   it('numbers landmarks only when enabled', () => {
     const texts = (calls: ReturnType<typeof draw>) =>
       calls.filter((call) => call.method === 'fillText').map((call) => call.args[0]);
-    expect(texts(draw(analyzedFrame()))).toEqual(['#1 R']);
+    expect(texts(draw(analyzedFrame()))).toEqual(['#1 R · Open palm']);
     const numbered = texts(draw(analyzedFrame(), { showLandmarkIds: true }));
     expect(numbered).toContain('0');
     expect(numbered).toContain('20');

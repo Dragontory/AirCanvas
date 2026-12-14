@@ -150,7 +150,9 @@ The bend at a joint is the angle between the incoming and outgoing bones,
 | Index – pinky | MCP, PIP, DIP | 0.35           | 3.4          |
 
 `extension = clamp(1 − (Σθ − straight) / (curled − straight), 0, 1)`; a finger is **extended** when
-`extension ≥ 0.5`. There is no hysteresis yet; the gesture engine (iteration 5) adds it.
+`extension ≥ 0.5`. The gesture classifier does not use this single threshold. It uses a dead
+band instead: extended ≥ 0.55, folded ≤ 0.45, undecided between
+([gesture-recognition.md](gesture-recognition.md#3-classifier-priority-rules)).
 
 On real MediaPipe output for MediaPipe's test photos, the extended sets are exactly: thumbs-up →
 {thumb}, pointing up → {index}, victory → {index, middle}, fist → {} and an open hand → all five
@@ -171,8 +173,9 @@ On real MediaPipe output for MediaPipe's test photos, the extended sets are exac
 `pinchDistance` is the world distance between the thumb tip (4) and index tip (8), in metres.
 `pinchRatio = pinchDistance / palmSize`, where `palmSize` is the world distance wrist → middle MCP
 (about 7 cm on the test photos). The ratio does not change with hand size or distance from the
-camera, which makes it the right input for the pinch-to-draw thresholds in iteration 5. The
-overlay draws a dashed thumb–index link when the ratio drops below 0.45.
+camera, which makes it the input for the pinch-to-draw thresholds (engage below 0.35, release above
+0.49; see [gesture-recognition.md](gesture-recognition.md#4-hysteresis-why-the-pinch-does-not-flicker)).
+The overlay draws a dashed thumb–index link when the ratio drops below 0.45.
 
 ## 6. Stable hand identity
 
@@ -319,8 +322,10 @@ about 2.2 KB per frame.
   drivers are untested until you run it (see [testing.md](testing.md)).
 - **Monocular depth.** z values are relative estimates from one camera. Nothing in AirCanvas
   presents them as metric depth.
-- **Extension threshold has no hysteresis** yet; fingers near half-bent can flicker between
-  extended and not. Iteration 5 adds hysteresis and hold times.
+- **The per-finger `extended` flag has no hysteresis**: a finger near half-bent can flicker
+  between extended and not in the hand cards. The gesture classifier does not use the flag. It
+  uses a dead band, and the state machine adds hold times
+  ([gesture-recognition.md](gesture-recognition.md)).
 - **Two hands maximum** (a deliberate setting; more hands cost more inference time).
 - **Browser support.** Verified in Chromium only. Firefox and Safari have not been tested;
   `captureTime` is Chromium-specific, and the fallback frame source has not been exercised in a real

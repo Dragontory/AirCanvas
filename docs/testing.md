@@ -12,18 +12,19 @@ npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --che
 
 ## Strategy
 
-| Layer          | Tooling                                              | What is verified                                                                                                                                                                                     |
-| -------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pure logic     | Vitest                                               | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                       |
-| Property-style | Vitest + seeded PRNG (`mulberry32`)                  | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                           |
-| Engine         | Vitest                                               | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                                                                                    |
-| Rendering      | Vitest + recording canvas stub + fake timers         | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                                                                                              |
-| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`         | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape                                                                                                                     |
-| Hand model     | Vitest + synthetic hands + **real MediaPipe output** | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                            |
-| Signal         | Vitest + seeded synthetic signals                    | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness |
-| Tracking       | Vitest + fake camera, fake worker, manual clock      | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                               |
-| UI integration | Testing Library + user-event                         | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording                                                                   |
-| Static         | `tsc` (strict), ESLint (type-aware), Prettier        | Types, hooks rules, consistent style                                                                                                                                                                 |
+| Layer          | Tooling                                               | What is verified                                                                                                                                                                                     |
+| -------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pure logic     | Vitest                                                | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                       |
+| Property-style | Vitest + seeded PRNG (`mulberry32`)                   | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                           |
+| Engine         | Vitest                                                | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                                                                                    |
+| Rendering      | Vitest + recording canvas stub + fake timers          | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                                                                                              |
+| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`          | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape, the shared input lock                                                                                              |
+| Gestures       | Vitest + real fixtures + scripted synthetic sequences | Classifier priorities and invariance, state-machine timing and loss handling, region maths; sequences played through the real session and hand input controller onto a real engine                   |
+| Hand model     | Vitest + synthetic hands + **real MediaPipe output**  | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                            |
+| Signal         | Vitest + seeded synthetic signals                     | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness |
+| Tracking       | Vitest + fake camera, fake worker, manual clock       | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                               |
+| UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording                                                                   |
+| Static         | `tsc` (strict), ESLint (type-aware), Prettier         | Types, hooks rules, consistent style                                                                                                                                                                 |
 
 Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared helpers live in
 `src/test/`:
@@ -40,6 +41,11 @@ Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared h
   and identity tests can state exactly what they feed in.
 - `fakeMedia.ts` fakes `navigator.mediaDevices`: permission denial, arbitrary `DOMException`s,
   held requests (to test races), hidden labels before permission, `devicechange` and track `ended`.
+- `gestureFixtures.ts` names synthetic poses (point, pinch, loose pinch, two fingers, fist, open
+  palm, thumbs up, three) and builds **scripted gesture sequences**: steps of a pose held for a
+  duration while the wrist moves, `null` steps for tracking gaps, low-confidence steps and an
+  optional second hand. `gesturePlayback.ts` turns a sequence into a landmark recording and plays
+  it through a real `HandTrackingSession` with a manual clock, frame by frame.
 - `fakeTracking.ts` provides a fake tracking worker (answers `init` and frames, or holds them),
   a manually driven frame source and clock, and `fakeTrackingEnvironment()` that wires them into a
   real `HandTrackingSession`. The App integration tests render the real UI on top of it.
@@ -86,6 +92,13 @@ tests the same cases and any failure reproduces exactly.
   50,000-point RDP input.
 - A stale benchmark report: the test suite fails if `docs/benchmarks/filter-benchmark.md` no
   longer matches the code.
+- Gestures: a fist whose pinch ratio is below the pinch threshold (real fixture), an upside-down
+  thumbs up, the extension dead band, a single-frame pinch, a pinch held across the engage
+  threshold, gestures changing every frame, passing through two fingers on the way to an open
+  palm, a pinch already formed when the hand appears or hand control is switched on, tracking
+  gaps of 67, 300 and 700 ms mid-stroke, low-confidence frames, tracking stopping mid-stroke, two
+  hands crossing, the controlling hand leaving, the mouse holding the canvas while a pinch starts,
+  10 fps tracking.
 
 ## Automated tests vs. real-browser verification
 
@@ -99,6 +112,7 @@ This table records what was checked and how.
 | 2         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | See the iteration 2 log below                                                                                                                                                                 |
 | 3         | Headless Chromium (Playwright 1.66), **fake camera** from still photos, WSL2 | See the iteration 3 log below. **No physical webcam was used.**                                                                                                                               |
 | 4         | Headless Chromium (Playwright 1.66), synthetic recording + fake camera, WSL2 | See the iteration 4 log below. **No physical webcam was used.**                                                                                                                               |
+| 5         | Headless Chromium (Playwright 1.66), synthetic gesture recording, WSL2       | See the iteration 5 log below. **No physical webcam was used.**                                                                                                                               |
 
 ### Iteration 2 log (pixels read back with `getImageData`)
 
@@ -241,6 +255,88 @@ needs a manual check on Windows. Suggested checklist:
    join the old and new positions.
 6. Optionally record a still hand and some fast strokes (Recording → Record) to retune the
    presets later.
+
+### Iteration 5 log
+
+**A. Automated tests (jsdom, no camera).** 539 tests pass (73 new). They cover:
+
+- the classifier on all five real MediaPipe fixtures and on every synthetic pose; invariance to
+  hand size, distance and handedness; pinch hysteresis; the dead band;
+- the state machine, frame by frame at 30 fps (and 10 fps): confirmation and back-dating, holds
+  and their progress, release debounce, switch cooldown, rapid switching, every tracking-loss
+  case, re-arming, resets, and the label never contradicting the state;
+- the interaction region (corner mapping, uniform scale, clamping, mirroring);
+- the session (control per frame, hand control on and off, threshold changes, two hands
+  crossing, controller hand-over, centre on hand);
+- the hand input controller on a real engine: strokes start where the pinch started and are
+  densified; the release hook is dropped; pixel and whole-stroke erasing; fist panning; loss
+  splitting strokes; re-arming; committing when tracking stops; a rectangle drawn by pinching;
+  the mouse lock;
+- the cursor layer and the preview (region box, debounced gesture label);
+- the UI: a pinch drawing a stroke through the whole app (status bar "Drawing · Pinch", then
+  "1 stroke"), the Gestures section, the gesture guide (button, `G`, close) and hand cards.
+
+The pointer-input tests from iterations 1–2 passed unchanged after the tool sessions were moved
+out of `canvasInput.ts`.
+
+**B. Real application in headless Chromium (1440×860, `npm run dev`).** A 228-frame (7.6 s)
+landmark recording was generated with the app's `LandmarkRecorder` from a scripted sequence:
+
+1. point, then pinch along a wave;
+2. point, then pinch along a straight line;
+3. two fingers held and swept down;
+4. a fist moved up and to the side;
+5. an open palm.
+
+It is not committed. Loaded with **Recording file**, it played through the live pipeline:
+
+- **States**, sampled from the status bar every 40 ms: Hovering · Point → Drawing · Pinch →
+  Hovering · Point → Drawing · Pinch → Hovering · Point → Hovering · Two fingers → Erasing · Two
+  fingers → Hovering · Point → Panning · Fist → Hovering · Open palm.
+- **Label fix.** The first run also showed "Drawing · Point" and "Hovering · Fist" for a frame or
+  two: the 80 ms label debounce lagged the state. The label now snaps to the gesture behind each
+  transition, which removed both (and a test now covers it).
+- **Result:** 3 strokes at the end of the first pass (wave, line, eraser stroke).
+- **Screenshots, inspected by eye:** both strokes were smooth. The eraser cut a gap in the line.
+  The fist moved the whole drawing with the hand (up and to the left). The preview showed the
+  dashed region box and "#1 R · Pinch". The Gestures readout showed "Pinch 0.11 / on < 0.35,
+  off > 0.49".
+- **Start tick:** zooming in showed a ~2 px tick at the start of the second stroke. The script
+  stops the hand dead at the instant the pinch starts, and the One Euro filter is still settling
+  then. It is documented as a limitation.
+- **Cursor layer:** drawn while the hand is in view (143 opaque pixels). Empty after **Stop
+  playback**.
+- **Gesture guide:** opened with `G`.
+- **Errors and privacy:** no page errors. No requests left the origin. The only console message
+  was a `getImageData` performance hint caused by the test driver's own pixel readback.
+
+The screenshot in the README (`docs/images/workspace-iteration-5.png`) is from this run. It shows
+synthetic playback, not a camera.
+
+**C. Physical webcam: not verified.** No gesture has been performed in front of a real camera.
+The pinch thresholds in particular are unmeasured on real pinches (see
+[gesture-recognition.md](gesture-recognition.md#8-limitations-and-what-is-not-yet-verified)).
+Suggested checklist (Windows, Chrome or Edge, a well-lit room):
+
+1. Start the camera. Open Hand tracking → Gestures and check that **Hand control** is on. Press
+   `G` for the guide.
+2. Hold up your index finger. The ring cursor should follow it like a mirror, and the status bar
+   should read "Hovering · Point".
+3. Pinch thumb and index and draw a circle. The stroke should start where the pinch closed, stay
+   round, and end without a hook when you open your fingers. Watch the live **Pinch** ratio: note
+   your typical values when pinched and when open, and adjust **Pinch sensitivity** if needed.
+4. Pinch slowly and hold the fingers almost touching. It should not flicker between drawing and
+   hovering.
+5. Hold up two fingers. The progress arc should fill (200 ms), then erasing starts. Flick
+   through two fingers on the way to an open hand: nothing should be erased.
+6. Make a fist and move it. The canvas should follow the hand. Opening the fist ends the pan.
+7. While drawing, move the hand out of view and back in. No line should join the two positions.
+   After more than half a second, the hand needs a fresh pinch.
+8. Show both hands, then cross them while drawing. The stroke should stay with the first hand.
+9. Try **Reach** and **Centre on my hand**. The dashed box in the preview should move, and the
+   whole canvas should stay reachable without stretching.
+10. Draw with the mouse while pinching. The mouse stroke should not be interrupted ("Mouse in
+    use").
 
 ## Continuous integration
 

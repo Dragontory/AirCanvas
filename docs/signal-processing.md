@@ -15,14 +15,17 @@ flowchart LR
   Tracker["Tracking worker<br/>21 landmarks per hand"] --> Identity["Hand identity<br/>(stable ids)"]
   Identity --> Cursor["HandCursorTracker<br/>one filter per hand"]
   Cursor --> Overlay["Preview overlay<br/>raw vs filtered trails"]
-  Cursor -. "iteration 5" .-> Gestures["Gesture engine"]
-  Gestures -. "iteration 5" .-> Conditioner["StrokeConditioner<br/>Catmull-Rom + corners"]
-  Conditioner -. "iteration 5" .-> Engine["Drawing engine"]
+  Cursor --> Gestures["Gesture engine<br/>(state machine)"]
+  Gestures --> HandInput["Hand input<br/>region mapping"]
+  HandInput --> Conditioner["StrokeConditioner<br/>Catmull-Rom + corners"]
+  Conditioner --> Engine["Drawing engine"]
 ```
 
-In iteration 4 the filtered cursor drives the preview overlay only. The overlay already draws the
-filtered trail through the `StrokeConditioner`. Hands start drawing in iteration 5, which will feed
-the filtered cursor through the gesture engine and the conditioner into the drawing engine.
+The filtered cursor drives the preview overlay (iteration 4) and, since iteration 5, hand drawing.
+The gesture engine decides when a stroke begins and ends
+([gesture-recognition.md](gesture-recognition.md)). Hand input maps the cursor into viewport
+pixels and conditions it there (2 px spacing, corners between segments of at least 6 px). Stable
+points go to the drawing engine, and the provisional tail is drawn by the hand-cursor layer.
 
 ## 2. Units and coordinates
 
@@ -322,8 +325,10 @@ Guarantee (tested on random strokes): every removed point lies within the tolera
 simplified segment between its kept neighbours. On the benchmark's conditioned spiral of 3190
 points, tolerances of 0.25 / 0.5 / 1 / 2 px keep 113 / 94 / 57 / 48 points.
 
-Simplification is not applied anywhere in iteration 4. It is ready for iteration 5, where hand
-strokes are committed to the document and densified curves should not all be stored.
+Simplification is still not applied. Hand strokes are stored as the conditioner's densified
+output, about one point per 2 screen pixels: a stroke across a 1,000 px canvas stores about 500
+points. Storing a simplified form is deferred to iteration 7, where projects are saved and their
+size matters.
 
 ## 8. Benchmark methodology
 

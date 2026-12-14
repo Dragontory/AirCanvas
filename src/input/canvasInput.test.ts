@@ -7,6 +7,7 @@ import type { ScreenRect } from '../render/canvasRenderer';
 import type { EraserMode, ToolId } from '../state/tools';
 import { PEN_STYLE, sequentialIds } from '../test/fixtures';
 import { panView, rotateViewAt, zoomViewAt } from '../view/viewTransform';
+import { InputLock } from './inputLock';
 import {
   attachCanvasInput,
   interpretWheel,
@@ -506,6 +507,38 @@ describe('attachCanvasInput', () => {
       expect(engine.document.strokeCount).toBe(1);
       expect(engine.document.getStroke(first.id)).toBeUndefined();
       expect(engine.getSnapshot().undoLabel).toBe('Erase strokes');
+    });
+  });
+
+  describe('input lock', () => {
+    it('holds the shared lock while pressed and ignores presses while hands draw', () => {
+      detach();
+      const lock = new InputLock();
+      detach = attachCanvasInput(element, {
+        engine,
+        view,
+        getTool: () => tool,
+        getStyle: () => style,
+        getEraserMode: () => eraserMode,
+        lock,
+      });
+      press(10, 10);
+      expect(lock.owner).toBe('pointer');
+      move(40, 10);
+      release(40, 10);
+      expect(lock.owner).toBeNull();
+      expect(engine.document.strokeCount).toBe(1);
+
+      expect(lock.acquire('hand')).toBe(true);
+      drag({ x: 10, y: 50 }, { x: 60, y: 50 });
+      expect(engine.document.strokeCount).toBe(1);
+      expect(lock.owner).toBe('hand');
+      lock.release('hand');
+
+      // Cancelling (Escape) releases the lock too.
+      press(10, 10);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(lock.owner).toBeNull();
     });
   });
 });

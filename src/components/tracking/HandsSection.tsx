@@ -1,4 +1,5 @@
 import { useSampled, useTrackingSession, useTrackingState } from '../../app/trackingContext';
+import { GESTURE_LABELS } from '../../gestures/gestures';
 import { FINGER_NAMES } from '../../hands/landmarks';
 import { handColor } from '../../render/handOverlay';
 import type { AnalyzedHand } from '../../tracking/handTrackingSession';
@@ -33,6 +34,10 @@ function HandCard({ hand }: { hand: AnalyzedHand }) {
         </span>
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <dt className="text-ink-3">Gesture</dt>
+        <dd className="text-right text-ink-2">
+          {hand.gesture === 'none' ? '—' : GESTURE_LABELS[hand.gesture]}
+        </dd>
         <dt className="text-ink-3">Palm</dt>
         <dd className="text-right text-ink-2 tabular-nums">
           {palmOrientation(analysis)} ({analysis.palmFacing.toFixed(2)})

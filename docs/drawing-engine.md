@@ -147,10 +147,14 @@ and the input layer read it imperatively, and React components subscribe only to
 they show (the zoom percentage and the rotation in degrees). Panning therefore never re-renders
 the inspector or the tool rail.
 
-## 3. Input (`src/input/canvasInput.ts`)
+## 3. Input (`src/input/toolSessions.ts`, `canvasInput.ts`, `handInput.ts`)
 
 Every press starts one **session** chosen by the active tool. The session receives all moves
-until release, so tools never interfere with each other mid-gesture.
+until release, so tools never interfere with each other mid-gesture. Sessions live in
+`toolSessions.ts` and take device-independent samples (viewport position, time, pressure).
+Mouse, pen and touch (`canvasInput.ts`) and hand gestures (`handInput.ts`, a pinch is a press)
+drive the same sessions. An `InputLock` lets only one device hold a session at a time, because
+the engine has a single in-progress stroke.
 
 | Tool                               | Session           | Notes                                                   |
 | ---------------------------------- | ----------------- | ------------------------------------------------------- |

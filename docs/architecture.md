@@ -62,8 +62,8 @@ flowchart LR
       Store["Zustand editor store<br/>(tool, colour, canvas, panels)"]
       View["View store<br/>(zoom · pan · rotation)"]
       Pointer["Pointer + wheel input<br/>mouse · pen · touch"]
-      Session["Hand tracking session<br/>identity · hand model · cursor filters · metrics · recorder"]
-      Hands["Hand input (iteration 5)<br/>gestures → stroke conditioner → actions"]
+      Session["Hand tracking session<br/>identity · hand model · cursor filters · gestures · metrics · recorder"]
+      Hands["Hand input<br/>region mapping → tool sessions → stroke conditioner"]
       Engine["Drawing engine<br/>document · commands · history · selection"]
       Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
     end
@@ -76,10 +76,11 @@ flowchart LR
 
   Pointer --> Engine
   Hands --> Engine
+  Hands --> View
   Camera -- "ImageBitmap (transfer)" --> Tracker
   Tracker -- "landmarks" --> Session
   Session -- "analysed hands" --> UI
-  Session -.-> Hands
+  Session -- "gesture events + cursor" --> Hands
   Store --> Pointer
   Store --> UI
   Pointer --> View
@@ -101,8 +102,13 @@ src/
                selection, engine facade. Depends only on math/. No DOM access, no React.
   render/      Canvas 2D rendering: background/grid, stroke and shape paths, pencil texture,
                cache policy, overlays, backing-store sizing. No React.
-  input/       Adapters that turn device input into engine and view calls (pointer and wheel
-               today; hands later).
+  input/       Device-independent tool sessions (what a press does with each tool) and the
+               adapters that drive them: pointer and wheel, and hand input (gesture events →
+               sessions, region mapping, stroke conditioning, the hand cursor). A shared input
+               lock lets one device act at a time.
+  gestures/    Pure gesture logic: palm-normalised features, the priority classifier, the
+               gesture state machine (timing, hysteresis, loss handling), the interaction region
+               and gesture settings. Depends on math/ and hands/ types.
   camera/      getUserMedia wrapper (devices, constraints, errors, disconnects) and the video
                frame source (requestVideoFrameCallback). No React.
   hands/       Pure hand logic: landmark topology, hand model (angles, extension, palm, pinch),
@@ -134,26 +140,34 @@ Dependency rules:
 - `signal/` knows nothing about hands or landmarks: it filters vectors and conditions timed
   points. `hands/handCursor.ts` applies it to fingertips (math ← signal ← hands), and
   `render/handOverlay.ts` uses the stroke conditioner to draw the filtered trail.
+- `gestures/` is pure and knows nothing about tools or the engine: it turns features into
+  states and begin/end events. `tracking/` runs the state machine for the controlling hand and
+  publishes the result with each frame; `input/handInput.ts` turns events into tool sessions.
+  Mouse and hands share `input/toolSessions.ts`, so every tool behaves the same with either.
 - `hands/` is pure and `tracking/` and `camera/` receive their browser dependencies (media
   devices, worker factory, frame source, clock, bitmap factory) through constructors, so the whole
   tracking pipeline runs in unit tests with fakes and no camera. `browserSession.ts` is the only
   place that wires in the real browser objects.
 - Input adapters call the engine's public API (`beginStroke`, `addPoint`, `beginShape`,
   `setSelection`, `beginMove`, …) and a small `ViewController` interface (`panBy`, `zoomBy`,
-  `rotateBy`). They never mutate the document directly. Hand input will plug in at the same seams,
-  and two-handed zoom/rotate (iteration 6) will drive the same view operations.
+  `rotateBy`). They never mutate the document directly. Hand input uses the same seams, and
+  two-handed zoom/rotate (iteration 6) will drive the same view operations.
 
 ## 5. State ownership
 
-| State                                                            | Owner                         | Why                                                               |
-| ---------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------- |
-| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`               | High-volume data; must not cause React renders                    |
-| View transform (zoom, pan, rotation), viewport size              | `viewStore`                   | Changes at input rate; renderer reads it imperatively             |
-| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`                 | UI state shared across components; selector-based subscriptions   |
-| Pointer position readout                                         | `pointerReadout`              | Updated at input rate; written straight to the DOM                |
-| Canvas pixels                                                    | `CanvasRenderer`              | Imperative, cached, driven by engine, view and background changes |
-| Camera, tracker, preferences, recording, playback status         | `HandTrackingSession.store`   | Discrete changes; React subscribes with selectors                 |
-| Latest analysed hands (per camera frame)                         | `session.frame` (`LiveValue`) | Camera rate; the overlay redraws on rAF, panels sample at 4–10 Hz |
+| State                                                            | Owner                                                         | Why                                                               |
+| ---------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`                                               | High-volume data; must not cause React renders                    |
+| View transform (zoom, pan, rotation), viewport size              | `viewStore`                                                   | Changes at input rate; renderer reads it imperatively             |
+| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`                                                 | UI state shared across components; selector-based subscriptions   |
+| Pointer position readout                                         | `pointerReadout`                                              | Updated at input rate; written straight to the DOM                |
+| Canvas pixels                                                    | `CanvasRenderer`                                              | Imperative, cached, driven by engine, view and background changes |
+| Camera, tracker, preferences, recording, playback status         | `HandTrackingSession.store`                                   | Discrete changes; React subscribes with selectors                 |
+| Latest analysed hands (per camera frame)                         | `session.frame` (`LiveValue`)                                 | Camera rate; the overlay redraws on rAF, panels sample at 4–10 Hz |
+| Gesture state of the controlling hand                            | `GestureMachine` in the session, published as `frame.control` | One machine for camera and playback; consumers only read it       |
+| Gesture settings, interaction region                             | `HandTrackingSession.store` (preferences)                     | Discrete; read by the session and the hand input controller       |
+| Active hand tool session, held-back samples, hand cursor         | `HandInputController` (`cursor` is a `LiveValue`)             | Camera rate; the cursor layer redraws on change, no React renders |
+| Gesture guide open                                               | `editorStore`                                                 | UI state toggled by the top bar and `G`                           |
 
 The engine exposes two notification channels on purpose:
 
@@ -183,9 +197,9 @@ See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 
 ## 7. Real-time pipeline for hand tracking
 
-Implemented up to the filtered cursor (iterations 3–4); the gesture → engine step arrives in
-iteration 5. Details, maths and measurements: [`computer-vision.md`](computer-vision.md) and
-[`signal-processing.md`](signal-processing.md).
+Implemented end to end (iterations 3–5). Details, maths and measurements:
+[`computer-vision.md`](computer-vision.md), [`signal-processing.md`](signal-processing.md) and
+[`gesture-recognition.md`](gesture-recognition.md).
 
 ```mermaid
 sequenceDiagram
@@ -198,8 +212,9 @@ sequenceDiagram
     M->>W: ImageBitmap (transferred, zero-copy)
     W->>W: HandLandmarker.detectForVideo
     W-->>M: landmarks + timings
-    M->>M: identity → hand model → cursor filter → LiveValue (preview, panel)
-    M-->>R: (iteration 5) gestures → stroke conditioner → engine, mark dirty
+    M->>M: identity → hand model → cursor filter → features → classifier → gesture machine
+    M->>M: LiveValue (preview, panel, hand input)
+    M-->>R: hand input: region mapping → tool session → stroke conditioner → engine, mark dirty
   else worker busy
     M->>M: drop frame (latest-frame-wins), count it
   end
@@ -220,6 +235,9 @@ sequenceDiagram
 - **Filtering uses real timestamps.** Frames arrive irregularly (10–30 per second, with drops), so
   every filter takes the actual interval rather than assuming a rate. Each hand has its own filter,
   restarted after a gap of more than 250 ms so a cursor never bridges a tracking loss.
+- **Gesture timing uses frame timestamps too.** Holds, debounces and loss timeouts are measured in
+  milliseconds between frames, so they behave the same at 10 and 30 fps (tested). A stroke never
+  continues across a gap of more than 100 ms.
 
 ## 8. Technology choices
 

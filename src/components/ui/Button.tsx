@@ -18,7 +18,7 @@ export function Button({ variant = 'secondary', className, type, ...props }: But
     <button
       type={type ?? 'button'}
       className={cx(
-        'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors duration-100',
+        'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors duration-100 disabled:pointer-events-none disabled:opacity-45',
         VARIANT_CLASSES[variant],
         className,
       )}

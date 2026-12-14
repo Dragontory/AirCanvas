@@ -9,7 +9,14 @@ import {
   type RefObject,
 } from 'react';
 import { useSampled, useTrackingSession, useTrackingState } from '../../app/trackingContext';
+import {
+  regionRect,
+  type NormalizedRect,
+  type RegionSettings,
+} from '../../gestures/interactionRegion';
 import { drawHandOverlay } from '../../render/handOverlay';
+import { viewStore } from '../../state/viewStore';
+import type { AnalyzedFrame } from '../../tracking/handTrackingSession';
 import { cx } from '../../utils/cx';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -46,6 +53,19 @@ function useElementSize(): [RefObject<HTMLDivElement | null>, Size] {
   return [ref, size];
 }
 
+/** The interaction region for the current canvas size, while hand control is on. */
+function interactionRegionOf(frame: AnalyzedFrame, region: RegionSettings): NormalizedRect | null {
+  if (frame.control === null || frame.imageHeight <= 0) {
+    return null;
+  }
+  const { viewport } = viewStore.getState();
+  return regionRect(
+    region,
+    frame.imageWidth / frame.imageHeight,
+    viewport.height > 0 ? viewport.width / viewport.height : 0,
+  );
+}
+
 /** Draws the skeleton overlay whenever a new analysed frame arrives (coalesced to rAF). */
 function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
   const session = useTrackingSession();
@@ -65,13 +85,18 @@ function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
     let handle: number | null = null;
     const draw = () => {
       handle = null;
-      drawHandOverlay(context, session.frame.get(), {
+      const frame = session.frame.get();
+      drawHandOverlay(context, frame, {
         width: size.width,
         height: size.height,
         pixelRatio,
         mirror,
         showLandmarkIds,
         showCursorTrails,
+        region:
+          frame === null
+            ? null
+            : interactionRegionOf(frame, session.store.getState().preferences.gestures.region),
       });
     };
     draw();

@@ -1,19 +1,32 @@
 import type { DrawingEngine } from '../engine/drawingEngine';
-import { findTopmostStrokeAt, isSelectable, strokeIntersectsPolygon } from '../engine/geometry';
-import { shapeFromDrag, transformShape } from '../engine/shapes';
-import type { ShapeKind, Stroke, StrokePoint, StrokeStyle } from '../engine/types';
+import { findTopmostStrokeAt } from '../engine/geometry';
+import type { Stroke, StrokeStyle } from '../engine/types';
 import { clamp } from '../math/scalar';
-import { applySimilarity, invertSimilarity, type Similarity } from '../math/similarity';
-import { distance, lerp, type Vec2 } from '../math/vec2';
+import { applySimilarity, invertSimilarity } from '../math/similarity';
+import type { Vec2 } from '../math/vec2';
 import type { ScreenRect } from '../render/canvasRenderer';
-import { isShapeTool, type EraserMode, type ToolId } from '../state/tools';
+import type { EraserMode, ToolId } from '../state/tools';
+import type { InputLock } from './inputLock';
+import {
+  HIT_TOLERANCE_PX,
+  startToolSession,
+  timeToEpoch,
+  type InputSample,
+  type Modifiers,
+  type ToolSession,
+  type ViewController,
+} from './toolSessions';
+
+export {
+  DRAG_THRESHOLD_PX,
+  HIT_TOLERANCE_PX,
+  rectFromCorners,
+  type InteractionKind,
+  type ViewController,
+} from './toolSessions';
 
 /** Pressure recorded for devices that do not measure it (mouse, most touchscreens). */
 export const NEUTRAL_PRESSURE = 0.5;
-/** Hit-test slack around strokes, in screen pixels (constant regardless of zoom). */
-export const HIT_TOLERANCE_PX = 6;
-/** Pointer travel before a press becomes a drag (move or marquee), in screen pixels. */
-export const DRAG_THRESHOLD_PX = 3;
 /** Ctrl/⌘ + wheel: zoom factor per normalised wheel pixel is e^(−0.0035). */
 export const WHEEL_ZOOM_SENSITIVITY = 0.0035;
 /** Clamp per-event zoom so a fast mouse wheel notch cannot jump more than ~23 %. */
@@ -21,14 +34,6 @@ export const MAX_WHEEL_ZOOM_DELTA = 60;
 /** Alt + wheel: one standard 100 px wheel notch rotates by 15°. */
 export const WHEEL_ROTATION_PER_PIXEL = Math.PI / 12 / 100;
 const WHEEL_LINE_HEIGHT = 16;
-const MAX_ERASER_SAMPLES_PER_SEGMENT = 256;
-
-export interface ViewController {
-  getView(): Similarity;
-  panBy(dx: number, dy: number): void;
-  zoomBy(factor: number, anchor: Vec2): void;
-  rotateBy(delta: number, anchor: Vec2): void;
-}
 
 export interface PointerHover {
   /** Position relative to the element's top-left corner, in CSS pixels. */
@@ -37,8 +42,6 @@ export interface PointerHover {
   readonly world: Vec2;
   readonly pointerType: string;
 }
-
-export type InteractionKind = 'draw' | 'shape' | 'pan' | 'select' | 'move' | 'marquee' | 'erase';
 
 export interface CanvasInputOptions {
   readonly engine: DrawingEngine;
@@ -54,16 +57,8 @@ export interface CanvasInputOptions {
   readonly onMarqueeChange?: (rect: ScreenRect | null) => void;
   /** The stroke under the pointer while the select tool is idle (for a hover highlight). */
   readonly onHoverStrokeChange?: (id: string | null) => void;
-}
-
-/** One pointer interaction from press to release. */
-interface Session {
-  readonly kind: InteractionKind;
-  move(event: PointerEvent, local: Vec2): void;
-  /** Shift/Alt changed without pointer movement (shapes update their constraints live). */
-  modifiers?(shift: boolean, alt: boolean): void;
-  end(): void;
-  cancel(): void;
+  /** Shared with hand input, so only one device acts on the canvas at a time. */
+  readonly lock?: InputLock;
 }
 
 /**
@@ -79,7 +74,7 @@ export function normalizePressure(pointerType: string, pressure: number): number
 
 /** Converts a DOM event timestamp (relative to `performance.timeOrigin`) to Unix epoch ms. */
 export function eventTimeToEpoch(timeStamp: number): number {
-  return Math.round(performance.timeOrigin + timeStamp);
+  return timeToEpoch(timeStamp);
 }
 
 export interface WheelInput {
@@ -127,31 +122,6 @@ export function interpretWheel(input: WheelInput, pageHeight: number): WheelActi
   return { kind: 'pan', dx: dx === 0 ? 0 : -dx, dy: dy === 0 ? 0 : -dy };
 }
 
-/** Normalised rectangle spanned by two corners. */
-export function rectFromCorners(a: Vec2, b: Vec2): ScreenRect {
-  return {
-    x: Math.min(a.x, b.x),
-    y: Math.min(a.y, b.y),
-    width: Math.abs(b.x - a.x),
-    height: Math.abs(b.y - a.y),
-  };
-}
-
-function rectCorners(rect: ScreenRect): Vec2[] {
-  return [
-    { x: rect.x, y: rect.y },
-    { x: rect.x + rect.width, y: rect.y },
-    { x: rect.x + rect.width, y: rect.y + rect.height },
-    { x: rect.x, y: rect.y + rect.height },
-  ];
-}
-
-/** Points every `step` units along segment ab (excluding a, including b). */
-function sampleSegment(a: Vec2, b: Vec2, step: number): Vec2[] {
-  const count = clamp(Math.ceil(distance(a, b) / step), 1, MAX_ERASER_SAMPLES_PER_SEGMENT);
-  return Array.from({ length: count }, (_, index) => lerp(a, b, (index + 1) / count));
-}
-
 function coalescedEvents(event: PointerEvent): PointerEvent[] {
   const coalesced =
     typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
@@ -176,9 +146,8 @@ function coalescedEvents(event: PointerEvent): PointerEvent[] {
  * stroke in progress.
  */
 export function attachCanvasInput(element: HTMLElement, options: CanvasInputOptions): () => void {
-  const { engine, view, onStrokeCommitted, onHover, onMarqueeChange, onHoverStrokeChange } =
-    options;
-  let session: Session | null = null;
+  const { engine, view, onHover, onHoverStrokeChange, lock } = options;
+  let session: ToolSession | null = null;
   let activePointerId: number | null = null;
   let hoverStrokeId: string | null = null;
 
@@ -187,8 +156,16 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   };
   const toWorld = (local: Vec2): Vec2 => applySimilarity(invertSimilarity(view.getView()), local);
-  const toScreen = (world: Vec2): Vec2 => applySimilarity(view.getView(), world);
   const hitTolerance = (): number => HIT_TOLERANCE_PX / view.getView().scale;
+  const sampleOf = (event: PointerEvent): InputSample => ({
+    local: localOf(event),
+    time: event.timeStamp,
+    pressure: normalizePressure(event.pointerType, event.pressure),
+  });
+  const modifiersOf = (event: { shiftKey: boolean; altKey: boolean }): Modifiers => ({
+    shift: event.shiftKey,
+    alt: event.altKey,
+  });
 
   const setHoverStroke = (id: string | null): void => {
     if (id !== hoverStrokeId) {
@@ -198,230 +175,29 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     }
   };
 
-  const commit = (stroke: Stroke | null): void => {
-    if (stroke !== null) {
-      onStrokeCommitted?.(stroke);
-    }
-  };
-
-  // --- Sessions --------------------------------------------------------------------------------
-
-  const startFreehand = (event: PointerEvent, local: Vec2, style: StrokeStyle): Session => {
-    const origin = event.timeStamp;
-    const sample = (source: PointerEvent, position: Vec2): StrokePoint => {
-      const world = toWorld(position);
-      return {
-        x: world.x,
-        y: world.y,
-        t: Math.max(0, source.timeStamp - origin),
-        pressure: normalizePressure(source.pointerType, source.pressure),
-      };
-    };
-    engine.beginStroke(style, sample(event, local), eventTimeToEpoch(event.timeStamp));
-    return {
-      kind: 'draw',
-      move: (moveEvent) => {
-        for (const coalesced of coalescedEvents(moveEvent)) {
-          engine.addPoint(sample(coalesced, localOf(coalesced)));
-        }
+  const createSession = (event: PointerEvent, tool: ToolId): ToolSession | null =>
+    startToolSession(
+      {
+        engine,
+        view,
+        ...(options.onStrokeCommitted === undefined
+          ? {}
+          : { onStrokeCommitted: options.onStrokeCommitted }),
+        ...(options.onMarqueeChange === undefined
+          ? {}
+          : { onMarqueeChange: options.onMarqueeChange }),
+        onKindChange: (kind) => {
+          element.dataset.interaction = kind;
+        },
       },
-      end: () => {
-        commit(engine.endStroke());
+      {
+        tool,
+        style: tool === 'hand' || tool === 'select' ? null : options.getStyle(),
+        eraserMode: options.getEraserMode(),
+        sample: sampleOf(event),
+        modifiers: modifiersOf(event),
       },
-      cancel: () => {
-        engine.cancelStroke();
-      },
-    };
-  };
-
-  const startShape = (
-    event: PointerEvent,
-    local: Vec2,
-    kind: ShapeKind,
-    style: StrokeStyle,
-  ): Session => {
-    // The anchor is stored in world space so it stays put if the view changes mid-drag, but the
-    // drag itself is evaluated in screen space: rectangles stay aligned with the screen and
-    // Shift-snapping uses on-screen angles even when the canvas is rotated.
-    const anchor = toWorld(local);
-    const origin = event.timeStamp;
-    let current = local;
-    let shift = event.shiftKey;
-    let alt = event.altKey;
-    let elapsed = 0;
-    const build = () =>
-      transformShape(
-        shapeFromDrag(kind, toScreen(anchor), current, { constrain: shift, fromCenter: alt }),
-        invertSimilarity(view.getView()),
-      );
-    engine.beginShape(style, build(), eventTimeToEpoch(event.timeStamp));
-    return {
-      kind: 'shape',
-      move: (moveEvent, position) => {
-        current = position;
-        shift = moveEvent.shiftKey;
-        alt = moveEvent.altKey;
-        elapsed = Math.max(0, moveEvent.timeStamp - origin);
-        engine.updateShape(build(), elapsed);
-      },
-      modifiers: (nextShift, nextAlt) => {
-        shift = nextShift;
-        alt = nextAlt;
-        engine.updateShape(build(), elapsed);
-      },
-      end: () => {
-        if (distance(toScreen(anchor), current) < DRAG_THRESHOLD_PX) {
-          engine.cancelStroke(); // a click, not a drag
-        } else {
-          commit(engine.endStroke());
-        }
-      },
-      cancel: () => {
-        engine.cancelStroke();
-      },
-    };
-  };
-
-  const startPan = (local: Vec2): Session => {
-    let last = local;
-    return {
-      kind: 'pan',
-      move: (_event, position) => {
-        view.panBy(position.x - last.x, position.y - last.y);
-        last = position;
-      },
-      end: () => undefined,
-      cancel: () => undefined,
-    };
-  };
-
-  const startMove = (local: Vec2): Session => {
-    const startWorld = toWorld(local);
-    let moving = false;
-    return {
-      kind: 'select',
-      move: (_event, position) => {
-        if (!moving) {
-          if (distance(position, local) < DRAG_THRESHOLD_PX || !engine.beginMove()) {
-            return;
-          }
-          moving = true;
-          element.dataset.interaction = 'move';
-        }
-        const world = toWorld(position);
-        engine.updateMove(world.x - startWorld.x, world.y - startWorld.y);
-      },
-      end: () => {
-        if (moving) {
-          engine.endMove();
-        }
-      },
-      cancel: () => {
-        if (moving) {
-          engine.cancelTransient();
-        }
-      },
-    };
-  };
-
-  const startMarquee = (local: Vec2, additive: boolean): Session => {
-    const initial = new Set(engine.selection);
-    const base = additive ? initial : new Set<string>();
-    let rect: ScreenRect | null = null;
-    return {
-      kind: 'marquee',
-      move: (_event, position) => {
-        if (rect === null && distance(position, local) < DRAG_THRESHOLD_PX) {
-          return;
-        }
-        rect = rectFromCorners(local, position);
-        onMarqueeChange?.(rect);
-        // The screen rectangle becomes a (possibly rotated) quadrilateral in world space.
-        const polygon = rectCorners(rect).map(toWorld);
-        const ids = new Set(base);
-        for (const stroke of engine.document.strokes) {
-          if (isSelectable(stroke) && strokeIntersectsPolygon(stroke, polygon)) {
-            ids.add(stroke.id);
-          }
-        }
-        engine.setSelection(ids);
-      },
-      end: () => {
-        if (rect === null && !additive) {
-          engine.clearSelection(); // click on empty canvas
-        }
-        onMarqueeChange?.(null);
-      },
-      cancel: () => {
-        engine.setSelection(initial);
-        onMarqueeChange?.(null);
-      },
-    };
-  };
-
-  const startSelect = (event: PointerEvent, local: Vec2): Session => {
-    const hit = findTopmostStrokeAt(engine.document.strokes, toWorld(local), hitTolerance());
-    if (hit === null) {
-      return startMarquee(local, event.shiftKey);
-    }
-    if (event.shiftKey) {
-      const next = new Set(engine.selection);
-      if (next.has(hit.id)) {
-        next.delete(hit.id);
-      } else {
-        next.add(hit.id);
-      }
-      engine.setSelection(next);
-    } else if (!engine.selection.has(hit.id)) {
-      engine.setSelection([hit.id]);
-    }
-    return startMove(local);
-  };
-
-  const startStrokeErase = (local: Vec2, style: StrokeStyle): Session => {
-    const radius = style.width / 2;
-    const step = Math.max(radius / 2, 0.5);
-    let last = toWorld(local);
-    engine.beginStrokeErase();
-    engine.eraseStrokesNear([last], radius);
-    return {
-      kind: 'erase',
-      move: (moveEvent) => {
-        for (const coalesced of coalescedEvents(moveEvent)) {
-          const world = toWorld(localOf(coalesced));
-          // Sample the path between events so fast sweeps cannot skip over thin strokes.
-          engine.eraseStrokesNear(sampleSegment(last, world, step), radius);
-          last = world;
-        }
-      },
-      end: () => {
-        engine.endStrokeErase();
-      },
-      cancel: () => {
-        engine.cancelTransient();
-      },
-    };
-  };
-
-  const createSession = (event: PointerEvent, local: Vec2, tool: ToolId): Session | null => {
-    if (tool === 'hand') {
-      return startPan(local);
-    }
-    if (tool === 'select') {
-      return startSelect(event, local);
-    }
-    const style = options.getStyle();
-    if (style === null) {
-      return null;
-    }
-    if (isShapeTool(tool)) {
-      return startShape(event, local, tool, style);
-    }
-    if (tool === 'eraser' && options.getEraserMode() === 'stroke') {
-      return startStrokeErase(local, style);
-    }
-    return startFreehand(event, local, style);
-  };
+    );
 
   // --- Event handlers --------------------------------------------------------------------------
 
@@ -434,6 +210,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     activePointerId = null;
     delete element.dataset.interaction;
     ending.end();
+    lock?.release('pointer');
   };
 
   const cancelSession = (): void => {
@@ -446,6 +223,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     activePointerId = null;
     delete element.dataset.interaction;
     cancelling.cancel();
+    lock?.release('pointer');
     if (pointerId !== null) {
       try {
         element.releasePointerCapture(pointerId);
@@ -456,7 +234,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
   };
 
   const handlePointerDown = (event: PointerEvent): void => {
-    if (session !== null || !event.isPrimary) {
+    if (session !== null || !event.isPrimary || lock?.owner === 'hand') {
       return;
     }
     const middle = event.pointerType === 'mouse' && event.button === 1;
@@ -469,11 +247,11 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
       document.activeElement.blur();
     }
-    const local = localOf(event);
-    const next = createSession(event, local, middle ? 'hand' : options.getTool());
+    const next = createSession(event, middle ? 'hand' : options.getTool());
     if (next === null) {
       return;
     }
+    lock?.acquire('pointer');
     try {
       element.setPointerCapture(event.pointerId);
     } catch {
@@ -490,7 +268,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     onHover?.({ local, world: toWorld(local), pointerType: event.pointerType });
     if (session !== null) {
       if (event.pointerId === activePointerId) {
-        session.move(event, local);
+        session.move(coalescedEvents(event).map(sampleOf), modifiersOf(event));
       }
       return;
     }
@@ -545,7 +323,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     }
     if ((event.key === 'Shift' || event.key === 'Alt') && session.modifiers !== undefined) {
       event.preventDefault(); // a lone Alt press would otherwise focus the browser menu
-      session.modifiers(event.shiftKey, event.altKey);
+      session.modifiers(modifiersOf(event));
     }
   };
 
@@ -576,6 +354,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
       session = null;
       activePointerId = null;
       ending.end();
+      lock?.release('pointer');
     }
   };
 }

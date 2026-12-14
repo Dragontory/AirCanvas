@@ -8,18 +8,19 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 4 of 11.** The 2D drawing studio works with
-> mouse, pen and touch. The webcam pipeline tracks up to two hands locally, and each hand's
-> fingertip cursor is filtered (One Euro by default) with a raw-vs-filtered overlay. **Drawing with
-> your hands is not implemented yet**: gestures arrive in iteration 5. See [ROADMAP.md](ROADMAP.md)
-> for exactly what exists and what is next.
+> **Project status: early development, iteration 5 of 11.** The 2D drawing studio works with
+> mouse, pen and touch. The webcam pipeline tracks up to two hands locally, and you can **draw,
+> erase and pan with hand gestures**: pinch to draw, two fingers to erase, fist to pan. The
+> gesture engine has been verified with real MediaPipe fixtures and synthetic gesture recordings,
+> **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what exists and what
+> is next.
 
-![AirCanvas in iteration 3: pen strokes on the canvas, a floating camera preview tracking two hands, and the hand-tracking panel](docs/images/workspace-iteration-3.png)
+![AirCanvas in iteration 5: a stroke being drawn by a pinch gesture, the hand cursor, the gesture guide, the camera preview with the interaction region, and the Gestures panel](docs/images/workspace-iteration-5.png)
 
-<sub>Screenshot of the running application (iteration 3, headless Chromium, 1440×860). The "camera"
-is Chromium's fake webcam playing MediaPipe's Apache-2.0 test photo `right_hands.jpg`, not a
-physical webcam; the skeletons are the app's real tracking output. Auto chose the CPU because
-WebGL is software-rendered in this environment.</sub>
+<sub>Screenshot of the running application (iteration 5, headless Chromium, 1440×860). The hand is
+a **synthetic** landmark recording (a scripted sequence of poses) played back through the live
+pipeline, not a camera. The strokes on the canvas were drawn by that recording's pinch
+gestures.</sub>
 
 ## Features
 
@@ -89,10 +90,37 @@ WebGL is software-rendered in this environment.</sub>
   ([results](docs/benchmarks/filter-benchmark.md)). A test keeps the published numbers in step with
   the code.
 
+#### Hands-free drawing (iteration 5)
+
+| Gesture     | How                              | Action                                                      |
+| ----------- | -------------------------------- | ----------------------------------------------------------- |
+| Point       | Index finger up                  | Move the cursor                                             |
+| Pinch       | Thumb and index together         | Draw, or press with the current tool (shapes, select, hand) |
+| Two fingers | Index and middle up, hold 200 ms | Erase, with the eraser's size and mode                      |
+| Fist        | Close your hand, hold 120 ms     | Grab and pan the canvas                                     |
+| Open palm   | All fingers up                   | Recognised; opens the radial menu in iteration 6            |
+| Thumbs up   | Thumb up, fingers folded         | Recognised; confirms in iteration 6                         |
+
+- **Robust by design:** gestures are measured relative to the palm, so hand size and distance
+  from the camera do not matter. The pinch starts and stops at different thresholds
+  (hysteresis), so it does not flicker. Holds, debouncing and a switch cooldown stop accidental
+  erasing when passing between poses.
+- **Safe tracking loss:** a stroke never continues across a gap of more than 100 ms, so no
+  connecting lines. After half a second the pinch must be re-formed.
+- **Clean strokes:** strokes start where the pinch started, the hook made by opening the fingers
+  is removed, and the path is smoothed with centripetal Catmull-Rom.
+- **Mirror mapping and interaction region:** the cursor follows your hand like a mirror. A
+  region of the camera view (the dashed box in the preview) maps onto the whole canvas. Its size
+  is adjustable, and **Centre on my hand** recentres it.
+- **Hand cursor:** a ring the size of the brush, a progress arc for holds, and hints for lost
+  tracking or a pinch that needs re-forming. The status bar, preview and hand cards show the
+  recognised gesture.
+- **Gesture guide:** a compact card, toggled with `G` or the hand button in the top bar.
+- Details: [docs/gesture-recognition.md](docs/gesture-recognition.md).
+
 ### Planned
 
-Gesture state machine (pinch to draw,
-fist to pan, open palm for a radial menu) · two-handed zoom and rotation ·
+Radial menu (open palm) and thumbs-up confirm · two-handed zoom and rotation ·
 layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
 3D spatial drawing · smart shape recognition · replay and timelapse · calibration wizard ·
 performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
@@ -150,16 +178,21 @@ Press `C` or the camera button in the top bar and allow camera access. The previ
 the camera with a skeleton on each tracked hand; the **Hand tracking** tab of the side panel (also
 opened by the tracking readout in the status bar) holds the camera, tracker, hand, performance,
 landmark and recording sections. Use the camera on `http://localhost`: browsers block cameras on
-plain-HTTP network addresses. Hands do not draw yet; that arrives in iteration 5.
+plain-HTTP network addresses.
 
 In the **Smoothing** section, choose the cursor filter and its strength. Turn on **Show cursor
 trails** to compare the raw fingertip (white dots) with the filtered cursor (coloured curve).
 
-![The Smoothing section next to the camera preview, which plays back a synthetic recording with the raw and filtered cursor trails drawn](docs/images/workspace-iteration-4.png)
+### Drawing with your hands
 
-<sub>Screenshot of the running application (iteration 4, headless Chromium, 1440×860). The preview
-plays back a **synthetic** landmark recording (a generated hand tracing a figure eight with
-σ = 0.003 H of added noise), not a camera, through the same pipeline as live tracking.</sub>
+With the camera on, hold up your index finger. A ring cursor follows it across the canvas. Pinch
+thumb and index to draw with the current tool, and open them to stop. Hold up two fingers to
+erase, or make a fist to grab and move the canvas. Press `G` for the gesture guide.
+
+The **Gestures** section of the Hand tracking tab turns hand control on and off. It also shows the
+live pinch ratio next to its thresholds, so you can set **Pinch sensitivity** for your hand. It
+also adjusts the **Erase hold** and the **Reach** of the interaction region; smaller means less arm
+movement. Mouse and hands can both be used, but only one at a time acts on the canvas.
 
 ### Keyboard shortcuts
 
@@ -185,6 +218,7 @@ plays back a **synthetic** landmark recording (a generated hand tracing a figure
 | Zoom to fit drawing                 | `Shift+1`                        | `⇧1`               |
 | Toggle side panel                   | `Ctrl+\`                         | `⌘\`               |
 | Start / stop the camera             | `C`                              | same               |
+| Show / hide the gesture guide       | `G`                              | same               |
 | Toggle fullscreen                   | `F`                              | `F`                |
 | Shortcut reference                  | `?`                              | `?`                |
 
@@ -202,9 +236,11 @@ flowchart LR
   Pointer["Pointer + wheel input<br/>mouse · pen · touch"] --> Engine
   Pointer --> View["View store<br/>zoom · pan · rotation"]
   Camera["Webcam"] -- "ImageBitmap" --> Worker["Tracking worker<br/>MediaPipe Hand Landmarker"]
-  Worker -- "landmarks" --> Session["Hand session<br/>identity · hand model · cursor filters"]
+  Worker -- "landmarks" --> Session["Hand session<br/>identity · hand model · cursor filters · gestures"]
   Session --> Preview["Camera preview + debug panel"]
-  Session -. "gestures (iteration 5)" .-> Engine
+  Session -- "gesture events + cursor" --> HandInput["Hand input<br/>region mapping · stroke conditioner"]
+  HandInput --> Engine
+  HandInput --> View
   Engine["Drawing engine<br/>document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
   View --> Renderer
   Engine -- "discrete snapshots" --> UI["React UI"]
@@ -234,7 +270,8 @@ src/
   view/        View-transform operations: zoom/rotate at anchor, fit, adaptive grid spacing
   engine/      Stroke model, brushes, shapes, hit testing, commands, history, selection
   render/      Canvas renderer, background/grid, paths, pencil texture, HiDPI sizing
-  input/       Pointer and wheel → engine and view (one session per gesture)
+  input/       Tool sessions shared by mouse and hands; pointer and wheel input; hand input
+  gestures/    Gesture features, classifier, state machine, interaction region, settings
   camera/      Camera manager, error classification, resolutions, video frame source
   tracking/    Tracking worker and its core, worker client, session, stats, privacy guard
   hands/       Landmark topology, hand model, identity tracking, cursor filtering, recordings
@@ -271,6 +308,8 @@ vite/          Vite plugin serving the MediaPipe WASM runtime locally
   identity, metrics, privacy, assets and licences, recording format, Windows troubleshooting
 - [Signal processing](docs/signal-processing.md): filters with derivations, Catmull-Rom and
   corners, RDP, benchmark methodology and caveats ([generated results](docs/benchmarks/filter-benchmark.md))
+- [Gesture recognition](docs/gesture-recognition.md): features, classifier, hysteresis, state
+  machine and timing, tracking loss, mirror mapping and interaction region, limitations
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
 - [Roadmap](ROADMAP.md): iteration plan and progress
 
@@ -283,10 +322,13 @@ Google about once a minute); AirCanvas blocks it inside the tracking worker and 
 panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
 Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
-## Known limitations (iteration 4)
+## Known limitations (iteration 5)
 
-- Hands are tracked and their cursors filtered, but they do not draw yet; gestures arrive in
-  iteration 5.
+- **Gestures have not been tried in front of a physical webcam yet.** The classifier was checked
+  against real MediaPipe output for five photos, but none of them shows a pinch. The pinch
+  thresholds come from hand geometry and may need adjusting with **Pinch sensitivity**.
+- One hand controls the canvas. Open palm and thumbs up are recognised but have no action until
+  iteration 6, and the second hand has no role yet.
 - The smoothing presets were tuned on **synthetic** noise. They have not been checked against a
   physical webcam and may need retuning.
 - Hand tracking has been verified with Chromium's fake camera (still photos), **not yet with a

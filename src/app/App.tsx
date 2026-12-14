@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CanvasViewport } from '../components/canvas/CanvasViewport';
+import { GestureGuide } from '../components/canvas/GestureGuide';
 import { ClearCanvasDialog } from '../components/dialogs/ClearCanvasDialog';
 import { ShortcutsDialog } from '../components/dialogs/ShortcutsDialog';
 import { SidePanel } from '../components/layout/SidePanel';
@@ -50,6 +51,7 @@ function Workspace() {
         <ToolRail />
         <main className="relative min-w-0 flex-1">
           <CanvasViewport />
+          <GestureGuide />
           <CameraPreview />
         </main>
         {inspectorOpen && <SidePanel />}

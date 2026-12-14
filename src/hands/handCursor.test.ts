@@ -76,6 +76,22 @@ describe('HandCursorTracker', () => {
     expect(lagFor(0.01, 0)).toBeCloseTo(lagFor(0, 0.01), 12);
   });
 
+  it('also filters the palm centre, the grip point for panning', () => {
+    const tracker = new HandCursorTracker({ kind: 'off', strength: 0.5 });
+    const [hands] = track([[syntheticHand()]], [0]);
+    const cursor = tracker.update(hands!, 0, WIDTH, HEIGHT).get(hands![0]!.id)!;
+    const landmarks = hands![0]!.observation.landmarks;
+    const expected = [0, 5, 9, 13, 17].reduce(
+      (sum, index) => ({
+        x: sum.x + landmarks[index]!.x / 5,
+        y: sum.y + landmarks[index]!.y / 5,
+      }),
+      { x: 0, y: 0 },
+    );
+    expect(cursor.palm.x).toBeCloseTo(expected.x, 12);
+    expect(cursor.palm.y).toBeCloseTo(expected.y, 12);
+  });
+
   it('keeps only the recent trail', () => {
     const tracker = new HandCursorTracker(undefined, { trailMs: 100 });
     const times = [0, 40, 80, 120, 160];

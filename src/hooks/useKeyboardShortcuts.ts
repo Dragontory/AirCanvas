@@ -130,6 +130,9 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'toggle-camera':
       context.toggleCamera();
       break;
+    case 'toggle-gesture-guide':
+      store.toggleGestureGuide();
+      break;
   }
 }
 
