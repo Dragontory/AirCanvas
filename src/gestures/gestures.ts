@@ -27,33 +27,47 @@ export const GESTURE_LABELS: Readonly<Record<GestureKind, string>> = {
   'thumbs-up': 'Thumbs up',
 };
 
-/** Continuous actions a held gesture performs on the canvas. */
-export type GestureAction = 'draw' | 'erase' | 'pan';
-
 /**
- * Gestures that perform an action while held. Pinch acts as a press with the current tool (so
- * it draws with brushes, drags shapes, selects with the select tool). Open palm and thumbs up are
- * recognised but have no action yet (the radial menu and confirmations arrive in iteration 6).
+ * What one hand's held gesture does, as the per-hand state machine sees it. Which gesture maps to
+ * which action depends on the hand's role and the current mode (see `coordinator.ts`).
+ *
+ * - `draw`, `erase`, `pan`: continuous canvas actions of the drawing hand.
+ * - `menu`: an open palm held still opens the radial menu.
+ * - `select`: a pinch while the menu is open chooses the targeted item.
+ * - `confirm`, `cancel`: thumbs up and fist while a confirmation is shown.
+ * - `grip`: a pinch by the second hand (two-hand transform, brush-size modifier).
  */
-export const ACTION_FOR_GESTURE: Readonly<Partial<Record<GestureKind, GestureAction>>> = {
-  pinch: 'draw',
-  'two-finger': 'erase',
-  fist: 'pan',
-};
+export type HandAction =
+  'draw' | 'erase' | 'pan' | 'menu' | 'select' | 'confirm' | 'cancel' | 'grip';
 
-export const GESTURE_FOR_ACTION: Readonly<Record<GestureAction, GestureKind>> = {
-  draw: 'pinch',
-  erase: 'two-finger',
-  pan: 'fist',
-};
+/** Gesture → action bindings for one hand. */
+export type GestureBindings = Readonly<Partial<Record<GestureKind, HandAction>>>;
+
+/** Continuous actions on the canvas, after both hands are combined. */
+export type CanvasAction = 'draw' | 'erase' | 'pan' | 'transform' | 'adjust';
+
+/** Who decides what gestures mean: drawing, the radial menu, or a confirmation prompt. */
+export type ControlMode = 'normal' | 'menu' | 'confirm';
 
 export type InteractionState =
-  'no-hand' | 'hovering' | 'drawing' | 'erasing' | 'panning' | 'tracking-lost';
+  | 'no-hand'
+  | 'hovering'
+  | 'drawing'
+  | 'erasing'
+  | 'panning'
+  | 'transforming'
+  | 'adjusting'
+  | 'menu-open'
+  | 'selecting'
+  | 'confirming'
+  | 'tracking-lost';
 
-export const STATE_FOR_ACTION: Readonly<Record<GestureAction, InteractionState>> = {
+export const STATE_FOR_ACTION: Readonly<Record<CanvasAction, InteractionState>> = {
   draw: 'drawing',
   erase: 'erasing',
   pan: 'panning',
+  transform: 'transforming',
+  adjust: 'adjusting',
 };
 
 export const INTERACTION_STATE_LABELS: Readonly<Record<InteractionState, string>> = {
@@ -62,5 +76,10 @@ export const INTERACTION_STATE_LABELS: Readonly<Record<InteractionState, string>
   drawing: 'Drawing',
   erasing: 'Erasing',
   panning: 'Panning',
+  transforming: 'Two-hand transform',
+  adjusting: 'Brush size',
+  'menu-open': 'Menu',
+  selecting: 'Selecting',
+  confirming: 'Confirm clear',
   'tracking-lost': 'Tracking lost',
 };

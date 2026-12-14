@@ -134,3 +134,75 @@ export function rotationInDegrees(view: Similarity): number {
   const rounded = Math.round(degrees);
   return Object.is(rounded, -0) ? 0 : rounded;
 }
+
+export interface TwoPointOptions {
+  /** Follow the rotation of the line between the points (otherwise only pan and zoom). */
+  readonly rotate: boolean;
+  /**
+   * Rotation smaller than this is ignored and larger rotation is reduced by it (radians), so
+   * zooming with slightly tilting hands does not also turn the canvas. The mapping stays
+   * continuous: there is no jump when the dead zone is exceeded.
+   */
+  readonly rotationDeadZone: number;
+  /** Below this distance between the points (screen px) zoom and rotation are not applied. */
+  readonly minSpan: number;
+}
+
+export const DEFAULT_TWO_POINT_OPTIONS: TwoPointOptions = {
+  rotate: true,
+  rotationDeadZone: (4 * Math.PI) / 180,
+  minSpan: 40,
+};
+
+/**
+ * The view after a two-point gesture (two pinching hands) moved from `start` to `now`, given the
+ * view `initial` when it started.
+ *
+ * The canvas behaves as if pinned to both hands: the midpoint between the hands carries the
+ * canvas point under it, the change in their distance zooms, and the change in the angle of the
+ * line between them rotates. With midpoints m₀, m, spans d₀, d and initial view V₀:
+ *
+ *     V(w) = s · R(θ) · (V₀(w) − m₀) + m,   s = |d| / |d₀|,   θ = ∠d − ∠d₀
+ *
+ * The result depends only on `initial`, `start` and `now`, never on the frames in between, so
+ * repeated updates cannot accumulate drift: returning the hands to `start` restores `initial`.
+ * Zoom is clamped to the view limits around the midpoint.
+ */
+export function twoPointView(
+  initial: Similarity,
+  start: readonly [Vec2, Vec2],
+  now: readonly [Vec2, Vec2],
+  options: TwoPointOptions = DEFAULT_TWO_POINT_OPTIONS,
+): Similarity {
+  const [a0, b0] = start;
+  const [a, b] = now;
+  const m0 = { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 };
+  const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const d0 = { x: b0.x - a0.x, y: b0.y - a0.y };
+  const d = { x: b.x - a.x, y: b.y - a.y };
+  const span0 = Math.hypot(d0.x, d0.y);
+  const span = Math.hypot(d.x, d.y);
+
+  let factor = 1;
+  let delta = 0;
+  if (span0 >= options.minSpan && span >= options.minSpan) {
+    factor = span / span0;
+    if (options.rotate) {
+      const raw = normalizeAngle(Math.atan2(d.y, d.x) - Math.atan2(d0.y, d0.x));
+      delta = Math.sign(raw) * Math.max(0, Math.abs(raw) - options.rotationDeadZone);
+    }
+  }
+  const scale = clampZoom(initial.scale * factor);
+  const s = scale / initial.scale;
+  const cos = Math.cos(delta);
+  const sin = Math.sin(delta);
+  // t = s·R(θ)·(t₀ − m₀) + m
+  const ox = initial.tx - m0.x;
+  const oy = initial.ty - m0.y;
+  return {
+    scale,
+    rotation: normalizeAngle(initial.rotation + delta),
+    tx: s * (cos * ox - sin * oy) + m.x,
+    ty: s * (sin * ox + cos * oy) + m.y,
+  };
+}

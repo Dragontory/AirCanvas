@@ -8,9 +8,11 @@ import type { EraserMode, ToolId } from '../state/tools';
 import type { SequenceStep } from '../test/gestureFixtures';
 import { PEN_STYLE, sequentialIds } from '../test/fixtures';
 import { gesturePlayback } from '../test/gesturePlayback';
-import { panView } from '../view/viewTransform';
+import { panView, screenToWorld, worldToScreen } from '../view/viewTransform';
+import type { ControlMode } from '../gestures/gestures';
 import { HandInputController, type HandCanvasCursor } from './handInput';
 import { InputLock } from './inputLock';
+import type { MenuSource, MenuState } from './radialMenu';
 
 const ERASER_STYLE: StrokeStyle = { brush: 'eraser', color: '#000000', width: 20, opacity: 1 };
 
@@ -20,11 +22,31 @@ interface SetupOptions {
   readonly lock?: InputLock;
 }
 
+/** Four directions: up, right (stays open), down (nested level), left. */
+function stubMenu(activated: string[]): MenuSource {
+  return {
+    root: () => [
+      { id: 'up', label: 'Up' },
+      { id: 'right', label: 'Right', keepOpen: true },
+      { id: 'down', label: 'Down', children: () => [{ id: 'inner', label: 'Inner' }] },
+      { id: 'left', label: 'Left' },
+    ],
+    activate: (id) => {
+      activated.push(id);
+    },
+  };
+}
+
 /** A real engine and session; the view is identity, so world coordinates equal viewport px. */
 function setup(options: SetupOptions = {}) {
   const engine = new DrawingEngine({ createId: sequentialIds() });
   let view: Similarity = IDENTITY_SIMILARITY;
   const playback = gesturePlayback();
+  let size = 8;
+  const activated: string[] = [];
+  const modes: ControlMode[] = [];
+  const menus: (MenuState | null)[] = [];
+  let cleared = 0;
   const controller = new HandInputController({
     context: {
       engine,
@@ -42,18 +64,50 @@ function setup(options: SetupOptions = {}) {
     getEraserStyle: () => ERASER_STYLE,
     getEraserMode: () => options.eraserMode ?? 'pixel',
     getViewport: () => ({ width: 1280, height: 720 }),
+    setView: (next) => {
+      view = next;
+    },
+    getBrushSize: () => size,
+    setBrushSize: (next) => {
+      size = Math.min(Math.max(Math.round(next), 1), 48);
+    },
+    menu: stubMenu(activated),
+    canClear: () => engine.document.strokes.length > 0,
+    clear: () => {
+      cleared += 1;
+      engine.clear();
+    },
+    setMode: (mode) => {
+      modes.push(mode);
+      playback.session.setControlMode(mode);
+    },
     ...(options.lock === undefined ? {} : { lock: options.lock }),
+  });
+  controller.menu.state.subscribe((state) => {
+    menus.push(state);
   });
   const log: { time: number; cursor: HandCanvasCursor | null }[] = [];
   playback.session.frame.subscribe((frame) => {
-    controller.update(frame, { mirror: true, region: DEFAULT_REGION });
+    controller.update(frame, { mirror: true, region: DEFAULT_REGION, twoHandRotation: true });
     if (frame !== null) {
       log.push({ time: frame.timestamp, cursor: controller.cursor.get() });
     }
   });
   const cursorAt = (time: number): Vec2 =>
     log.find((entry) => Math.abs(entry.time - time) < 1)!.cursor!.local;
-  return { engine, controller, playback, log, cursorAt, view: () => view };
+  return {
+    engine,
+    controller,
+    playback,
+    log,
+    cursorAt,
+    view: () => view,
+    size: () => size,
+    activated,
+    modes,
+    menus,
+    cleared: () => cleared,
+  };
 }
 
 const A = { x: 0.56, y: 0.8 };
@@ -221,5 +275,248 @@ describe('HandInputController', () => {
     ]);
     expect(engine.document.strokes).toHaveLength(0);
     expect(log.every((entry) => entry.cursor === null)).toBe(true);
+  });
+});
+
+describe('HandInputController: two hands', () => {
+  // The right hand (drawing) appears at the left of the camera image.
+  const R0 = { x: 0.42, y: 0.8 };
+  const L0 = { x: 0.6, y: 0.8 };
+
+  it('pans, zooms and rotates with both hands pinching, and draws nothing', () => {
+    const { engine, playback, view, log } = setup();
+    playback.play([
+      { pose: 'point', durationMs: 300, from: R0, second: { pose: 'point', from: L0 } },
+      { pose: 'pinch', durationMs: 200, from: R0, second: { pose: 'pinch', from: L0 } },
+      {
+        pose: 'pinch',
+        durationMs: 600,
+        from: R0,
+        to: { x: 0.36, y: 0.8 },
+        second: { pose: 'pinch', from: L0, to: { x: 0.66, y: 0.8 } },
+      },
+      {
+        pose: 'point',
+        durationMs: 300,
+        from: { x: 0.36, y: 0.8 },
+        second: { pose: 'point', from: { x: 0.66, y: 0.8 } },
+      },
+    ]);
+    expect(engine.document.strokes).toHaveLength(0);
+    expect(engine.getSnapshot().canUndo).toBe(false);
+    // The canvas stays pinned to the pinches: the zoom is the change in their distance, and the
+    // world point between them stays between them.
+    const moving = log.filter((entry) => entry.cursor?.state === 'transforming');
+    const first = moving[0]!.cursor!;
+    const last = moving.at(-1)!.cursor!;
+    const span = (cursor: HandCanvasCursor) =>
+      Math.hypot(
+        cursor.local.x - cursor.secondary!.local.x,
+        cursor.local.y - cursor.secondary!.local.y,
+      );
+    const middle = (cursor: HandCanvasCursor) => ({
+      x: (cursor.local.x + cursor.secondary!.local.x) / 2,
+      y: (cursor.local.y + cursor.secondary!.local.y) / 2,
+    });
+    expect(span(last) / span(first)).toBeGreaterThan(1.5);
+    expect(view().scale).toBeCloseTo(span(last) / span(first), 6);
+    const pinned = worldToScreen(view(), screenToWorld(IDENTITY_SIMILARITY, middle(first)));
+    expect(pinned.x).toBeCloseTo(middle(last).x, 6);
+    expect(pinned.y).toBeCloseTo(middle(last).y, 6);
+    // Hands level throughout: inside the rotation dead zone.
+    expect(view().rotation).toBe(0);
+  });
+
+  it('discards a stroke that was the start of a two-hand pinch', () => {
+    const { engine, playback } = setup();
+    playback.play([
+      { pose: 'point', durationMs: 300, from: R0, second: { pose: 'point', from: L0 } },
+      {
+        pose: 'pinch',
+        durationMs: 100,
+        from: R0,
+        to: { x: 0.4, y: 0.79 },
+        second: { pose: 'point', from: L0 },
+      },
+      { pose: 'pinch', durationMs: 400, second: { pose: 'pinch', from: L0 } },
+      { pose: 'point', durationMs: 300, second: { pose: 'point', from: L0 } },
+    ]);
+    expect(engine.document.strokes).toHaveLength(0);
+    expect(engine.getSnapshot().canUndo).toBe(false);
+  });
+
+  it('keeps a stroke when the other hand pinches well after it started', () => {
+    const { engine, playback } = setup();
+    playback.play([
+      { pose: 'point', durationMs: 300, from: R0, second: { pose: 'point', from: L0 } },
+      {
+        pose: 'pinch',
+        durationMs: 600,
+        from: R0,
+        to: { x: 0.36, y: 0.75 },
+        second: { pose: 'point', from: L0 },
+      },
+      { pose: 'pinch', durationMs: 300, second: { pose: 'pinch', from: L0 } },
+      { pose: 'point', durationMs: 300, second: { pose: 'point', from: L0 } },
+    ]);
+    expect(engine.document.strokes).toHaveLength(1);
+  });
+
+  it('keeps both roles while the hands cross during a transform', () => {
+    const { engine, playback, log } = setup();
+    playback.play([
+      { pose: 'point', durationMs: 300, from: R0, second: { pose: 'point', from: L0 } },
+      { pose: 'pinch', durationMs: 200, from: R0, second: { pose: 'pinch', from: L0 } },
+      // The hands swap sides, passing each other (slightly apart vertically).
+      {
+        pose: 'pinch',
+        durationMs: 1200,
+        from: R0,
+        to: { x: 0.62, y: 0.78 },
+        second: { pose: 'pinch', from: L0, to: { x: 0.4, y: 0.84 } },
+      },
+      { pose: 'pinch', durationMs: 200, second: { pose: 'pinch', from: { x: 0.4, y: 0.84 } } },
+    ]);
+    const states = log.map((entry) => entry.cursor?.state);
+    const first = states.indexOf('transforming');
+    expect(first).toBeGreaterThan(0);
+    // One continuous transform: never interrupted, never a stroke.
+    expect(states.slice(first).every((state) => state === 'transforming')).toBe(true);
+    expect(engine.document.strokes).toHaveLength(0);
+  });
+
+  it('changes the brush size with the other hand pinching and moving up or down', () => {
+    const { engine, playback, size, log } = setup();
+    playback.play([
+      { pose: 'point', durationMs: 300, from: R0, second: { pose: 'point', from: L0 } },
+      { pose: 'point', durationMs: 400, second: { pose: 'pinch', from: L0 } },
+      {
+        pose: 'point',
+        durationMs: 600,
+        second: { pose: 'pinch', from: L0, to: { x: 0.6, y: 0.65 } },
+      },
+      { pose: 'point', durationMs: 300, second: { pose: 'point', from: { x: 0.6, y: 0.65 } } },
+    ]);
+    expect(engine.document.strokes).toHaveLength(0);
+    expect(size()).toBeGreaterThan(12);
+    expect(
+      log.some((entry) => entry.cursor?.state === 'adjusting' && entry.cursor.size !== null),
+    ).toBe(true);
+  });
+});
+
+/** The prompt kinds shown, in order (each change once; closing is null). */
+function promptChanges(controller: HandInputController): (string | null)[] {
+  const changes: (string | null)[] = [];
+  let last: string | null = null;
+  controller.prompt.subscribe((prompt) => {
+    const kind = prompt?.kind ?? null;
+    if (kind !== last) {
+      changes.push(kind);
+      last = kind;
+    }
+  });
+  return changes;
+}
+
+describe('HandInputController: menu and clear', () => {
+  const C = { x: 0.5, y: 0.8 };
+  const UP = { x: 0.5, y: 0.7 };
+
+  it('opens the menu with a held open palm and chooses by pointing and pinching', () => {
+    const { engine, playback, controller, activated, menus, modes } = setup();
+    playback.play([
+      { pose: 'open-palm', durationMs: 1000, from: C },
+      { pose: 'point', durationMs: 400, from: C, to: UP },
+      { pose: 'pinch', durationMs: 300 },
+      { pose: 'point', durationMs: 300 },
+    ]);
+    const opened = menus.find((state) => state !== null)!;
+    expect(opened.items).toHaveLength(4);
+    expect(menus.some((state) => state?.target === 0)).toBe(true);
+    expect(activated).toEqual(['up']);
+    expect(controller.menu.isOpen).toBe(false);
+    expect(modes).toEqual(['menu', 'normal']);
+    // The pinch that chose did not draw.
+    expect(engine.document.strokes).toHaveLength(0);
+  });
+
+  it('needs a fresh pinch to draw after choosing', () => {
+    const { engine, playback, activated } = setup();
+    playback.play([
+      { pose: 'open-palm', durationMs: 1000, from: C },
+      { pose: 'point', durationMs: 400, from: C, to: UP },
+      { pose: 'pinch', durationMs: 500 },
+      { pose: 'point', durationMs: 300 },
+      { pose: 'pinch', durationMs: 400, to: { x: 0.45, y: 0.7 } },
+      { pose: 'point', durationMs: 200 },
+    ]);
+    expect(activated).toEqual(['up']);
+    expect(engine.document.strokes).toHaveLength(1);
+  });
+
+  it('closes the menu when the hand leaves', () => {
+    const { playback, controller, menus } = setup();
+    playback.play([
+      { pose: 'open-palm', durationMs: 1000, from: C },
+      { pose: null, durationMs: 1000 },
+    ]);
+    expect(menus.some((state) => state !== null)).toBe(true);
+    expect(controller.menu.isOpen).toBe(false);
+  });
+
+  it('asks before clearing with two open palms, and clears on a held thumbs up', () => {
+    const { engine, playback, controller, menus, cleared } = setup();
+    const prompts = promptChanges(controller);
+    playback.play([
+      { pose: 'point', durationMs: 300, from: { x: 0.42, y: 0.8 } },
+      { pose: 'pinch', durationMs: 400, to: { x: 0.38, y: 0.75 } },
+      { pose: 'point', durationMs: 300, second: { pose: 'point', from: { x: 0.6, y: 0.8 } } },
+      {
+        pose: 'open-palm',
+        durationMs: 1300,
+        second: { pose: 'open-palm', from: { x: 0.6, y: 0.8 } },
+      },
+      { pose: 'thumbs-up', durationMs: 700, second: { pose: 'point', from: { x: 0.6, y: 0.8 } } },
+      { pose: 'point', durationMs: 200 },
+    ]);
+    expect(prompts).toEqual(['clear', null]);
+    expect(cleared()).toBe(1);
+    expect(engine.document.strokes).toHaveLength(0);
+    // Two open palms never open the menu on the way.
+    expect(menus.every((state) => state === null)).toBe(true);
+  });
+
+  it('cancels the clear with a held fist', () => {
+    const { engine, playback, controller, cleared } = setup();
+    const prompts = promptChanges(controller);
+    const left = { x: 0.6, y: 0.8 };
+    playback.play([
+      { pose: 'point', durationMs: 300, from: { x: 0.42, y: 0.8 } },
+      { pose: 'pinch', durationMs: 400, to: { x: 0.38, y: 0.75 } },
+      { pose: 'point', durationMs: 300, second: { pose: 'point', from: left } },
+      { pose: 'open-palm', durationMs: 1300, second: { pose: 'open-palm', from: left } },
+      { pose: 'fist', durationMs: 700, second: { pose: 'point', from: left } },
+      { pose: 'point', durationMs: 300, second: { pose: 'point', from: left } },
+    ]);
+    expect(prompts).toEqual(['clear', null]);
+    expect(cleared()).toBe(0);
+    expect(engine.document.strokes).toHaveLength(1);
+  });
+
+  it('says when there is nothing to clear, without asking', () => {
+    const { playback, controller, modes } = setup();
+    const prompts = promptChanges(controller);
+    playback.play([
+      {
+        pose: 'open-palm',
+        durationMs: 1300,
+        from: { x: 0.42, y: 0.8 },
+        second: { pose: 'open-palm', from: { x: 0.6, y: 0.8 } },
+      },
+      { pose: 'point', durationMs: 1700, second: { pose: 'point', from: { x: 0.6, y: 0.8 } } },
+    ]);
+    expect(prompts).toEqual(['nothing-to-clear', null]);
+    expect(modes).toEqual([]);
   });
 });

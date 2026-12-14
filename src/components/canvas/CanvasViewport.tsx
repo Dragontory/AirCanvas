@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngine, useEngineSnapshot } from '../../app/engineContext';
+import { createHandMenu } from '../../app/handMenu';
 import { isApplePlatform } from '../../app/platform';
 import { useTrackingSession, useTrackingState } from '../../app/trackingContext';
 import { attachCanvasInput, type PointerHover } from '../../input/canvasInput';
-import { HandInputController } from '../../input/handInput';
+import type { HoldKind } from '../../gestures/coordinator';
+import { HandInputController, type HandPrompt } from '../../input/handInput';
+import type { MenuState } from '../../input/radialMenu';
 import { InputLock } from '../../input/inputLock';
 import type { ToolSessionContext, ViewController } from '../../input/toolSessions';
 import { CanvasRenderer, type ViewSource } from '../../render/canvasRenderer';
@@ -18,8 +21,12 @@ import {
 } from '../../state/editorStore';
 import { pointerReadout } from '../../state/pointerReadout';
 import { isBrushTool, isStyledTool, toolUsesColor, type ToolId } from '../../state/tools';
+import { createLiveValue, type LiveValue } from '../../state/liveValue';
 import { useViewStore, viewStore } from '../../state/viewStore';
+import { useLiveValue } from '../../hooks/useLiveValue';
 import { cx } from '../../utils/cx';
+import { HandPromptCard } from './HandPromptCard';
+import { RadialMenu } from './RadialMenu';
 
 const apple = isApplePlatform();
 
@@ -62,6 +69,29 @@ function handCursorInk(tool: ToolId) {
   return { diameter: style.width * scale, color: style.color, opacity: style.opacity };
 }
 
+type Hold = { readonly kind: HoldKind; readonly progress: number } | null;
+
+/** What the hand controller shows as React UI (menu and prompt), bridged out of the effect. */
+interface HandUi {
+  readonly menu: LiveValue<MenuState | null>;
+  readonly prompt: LiveValue<HandPrompt | null>;
+  /** A confirm/cancel hold while the prompt is open (quantised, so it renders sparingly). */
+  readonly hold: LiveValue<Hold>;
+}
+
+function createHandUi(): HandUi {
+  return {
+    menu: createLiveValue<MenuState | null>(null),
+    prompt: createLiveValue<HandPrompt | null>(null),
+    hold: createLiveValue<Hold>(null),
+  };
+}
+
+function brushSizeNow(): number | null {
+  const { tool, toolSettings } = useEditorStore.getState();
+  return isStyledTool(tool) ? toolSettings[tool].size : null;
+}
+
 export function CanvasViewport() {
   const engine = useEngine();
   const tracking = useTrackingSession();
@@ -76,6 +106,11 @@ export function CanvasViewport() {
   const transparent = useEditorStore((state) => state.backgroundPreset === 'transparent');
   const scale = useViewStore((state) => state.transform.scale);
   const [supported] = useState(isCanvas2DSupported);
+  const [handUi] = useState(createHandUi);
+  const handsRef = useRef<HandInputController | null>(null);
+  const menu = useLiveValue(handUi.menu);
+  const prompt = useLiveValue(handUi.prompt);
+  const promptHold = useLiveValue(handUi.hold);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -128,8 +163,58 @@ export function CanvasViewport() {
       getEraserStyle: () => selectToolStyle(useEditorStore.getState(), 'eraser'),
       getEraserMode: () => useEditorStore.getState().eraserMode,
       getViewport: () => viewStore.getState().viewport,
+      setView: (transform) => {
+        viewStore.getState().setTransform(transform);
+      },
+      getBrushSize: brushSizeNow,
+      setBrushSize: (size) => {
+        useEditorStore.getState().setToolSize(size);
+      },
+      menu: createHandMenu(engine),
+      canClear: () => engine.document.strokes.length > 0,
+      clear: () => {
+        engine.clear();
+      },
+      setMode: (mode) => {
+        tracking.setControlMode(mode);
+      },
       lock,
     });
+    handsRef.current = hands;
+    const stopMenu = hands.menu.state.subscribe((state) => {
+      handUi.menu.set(state);
+    });
+    const stopPrompt = hands.prompt.subscribe((value) => {
+      handUi.prompt.set(value);
+    });
+    const stopHold = hands.cursor.subscribe((cursor) => {
+      const hold = cursor?.hold;
+      const next: Hold =
+        hands.prompt.get()?.kind === 'clear' &&
+        (hold?.kind === 'confirm' || hold?.kind === 'cancel')
+          ? { kind: hold.kind, progress: Math.round(hold.progress * 20) / 20 }
+          : null;
+      const current = handUi.hold.get();
+      if (next?.kind !== current?.kind || next?.progress !== current?.progress) {
+        handUi.hold.set(next);
+      }
+    });
+    // Escape closes the menu or the prompt before it reaches the editor's shortcuts.
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      if (hands.menu.isOpen) {
+        hands.menu.close('cancelled');
+      } else if (hands.prompt.get() !== null) {
+        hands.cancelPrompt();
+      } else {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
 
     const drawCursor = (): void => {
       const context = handCanvas?.getContext('2d');
@@ -152,7 +237,11 @@ export function CanvasViewport() {
     });
     const stopFrames = tracking.frame.subscribe((frame) => {
       const { mirror, gestures } = tracking.store.getState().preferences;
-      hands.update(frame, { mirror, region: gestures.region });
+      hands.update(frame, {
+        mirror,
+        region: gestures.region,
+        twoHandRotation: gestures.twoHandRotation,
+      });
     });
 
     const stopObserving = observeCanvasSize(container, (size) => {
@@ -189,7 +278,15 @@ export function CanvasViewport() {
     });
     return () => {
       stopFrames();
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
       hands.dispose();
+      stopMenu();
+      stopPrompt();
+      stopHold();
+      handsRef.current = null;
+      handUi.menu.set(null);
+      handUi.prompt.set(null);
+      handUi.hold.set(null);
       stopCursor();
       stopViewCursor();
       detachInput();
@@ -198,7 +295,7 @@ export function CanvasViewport() {
       renderer.dispose();
       pointerReadout.set(null);
     };
-  }, [engine, supported, tracking]);
+  }, [engine, supported, tracking, handUi]);
 
   if (!supported) {
     return (
@@ -216,7 +313,7 @@ export function CanvasViewport() {
       ref={containerRef}
       data-tool={tool}
       className={cx(
-        'canvas-viewport relative h-full w-full overflow-hidden',
+        'canvas-viewport relative isolate h-full w-full overflow-hidden',
         transparent ? 'checkerboard' : 'bg-surface',
       )}
     >
@@ -225,11 +322,37 @@ export function CanvasViewport() {
         aria-label="Drawing canvas"
         className="absolute inset-0 block h-full w-full touch-none"
       />
+      {menu !== null && (
+        <RadialMenu
+          state={menu}
+          onChoose={(index) => {
+            handsRef.current?.menu.chooseIndex(index);
+          }}
+          onBack={() => {
+            handsRef.current?.menu.back();
+          }}
+          onDismiss={() => {
+            handsRef.current?.menu.close('cancelled');
+          }}
+        />
+      )}
+      {prompt !== null && (
+        <HandPromptCard
+          prompt={prompt}
+          hold={promptHold}
+          onConfirm={() => {
+            handsRef.current?.confirmPrompt();
+          }}
+          onCancel={() => {
+            handsRef.current?.cancelPrompt();
+          }}
+        />
+      )}
       <canvas
         ref={handCanvasRef}
         aria-hidden="true"
         data-testid="hand-cursor-layer"
-        className="pointer-events-none absolute inset-0 block h-full w-full"
+        className="pointer-events-none absolute inset-0 z-30 block h-full w-full"
       />
       {isBrushTool(tool) && (
         <div
@@ -241,19 +364,23 @@ export function CanvasViewport() {
           aria-hidden="true"
         />
       )}
-      {strokeCount === 0 && !isDrawing && toolUsesColor(tool) && (
-        <div className="pointer-events-none absolute inset-0 flex animate-fade-in flex-col items-center justify-center gap-1.5">
-          <p className="text-[13px] text-ink-3">
-            {handControl
-              ? 'Pinch in the air to draw, or use your mouse, pen, or touch'
-              : 'Draw with your mouse, pen, or touch'}
-          </p>
-          <p className="text-[11px] text-ink-3/70">
-            Scroll to pan · {apple ? '⌘' : 'Ctrl'} + scroll to zoom · {apple ? '⌥' : 'Alt'} + scroll
-            to rotate
-          </p>
-        </div>
-      )}
+      {strokeCount === 0 &&
+        !isDrawing &&
+        toolUsesColor(tool) &&
+        menu === null &&
+        prompt === null && (
+          <div className="pointer-events-none absolute inset-0 flex animate-fade-in flex-col items-center justify-center gap-1.5">
+            <p className="text-[13px] text-ink-3">
+              {handControl
+                ? 'Pinch in the air to draw, or use your mouse, pen, or touch'
+                : 'Draw with your mouse, pen, or touch'}
+            </p>
+            <p className="text-[11px] text-ink-3/70">
+              Scroll to pan · {apple ? '⌘' : 'Ctrl'} + scroll to zoom · {apple ? '⌥' : 'Alt'} +
+              scroll to rotate
+            </p>
+          </div>
+        )}
     </div>
   );
 }

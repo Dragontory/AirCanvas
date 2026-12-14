@@ -1,0 +1,174 @@
+import {
+  presetForTool,
+  isStyledTool,
+  toolUsesColor,
+  TOOL_LABELS,
+  type ToolId,
+} from '../state/tools';
+import type { DrawingEngine } from '../engine/drawingEngine';
+import { contentBounds } from '../engine/geometry';
+import { clampSize } from '../engine/brushes';
+import { CLEAR_MENU_ITEM } from '../input/handInput';
+import type { MenuItem, MenuSource } from '../input/radialMenu';
+import { useEditorStore } from '../state/editorStore';
+import { DEFAULT_PALETTE } from '../state/palette';
+import { viewStore, ZOOM_STEP } from '../state/viewStore';
+
+/** Tools offered in the Tools submenu (Pen and Eraser are on the top level). */
+const MENU_TOOLS: readonly ToolId[] = [
+  'pencil',
+  'marker',
+  'highlighter',
+  'line',
+  'rectangle',
+  'ellipse',
+  'select',
+  'hand',
+];
+
+/** Number of size presets in the Size submenu. */
+const SIZE_STEPS = 6;
+
+/** Six sizes spread logarithmically over the tool's range (what a size slider would show). */
+export function sizeSteps(tool: ToolId): readonly number[] {
+  if (!isStyledTool(tool)) {
+    return [];
+  }
+  const preset = presetForTool(tool);
+  const ratio = preset.maxSize / preset.minSize;
+  const sizes = Array.from({ length: SIZE_STEPS }, (_, index) =>
+    clampSize(preset, preset.minSize * ratio ** (index / (SIZE_STEPS - 1))),
+  );
+  return [...new Set(sizes)];
+}
+
+/** Preview dot diameter (px) for a size in a menu button (58 px). */
+function dotFor(size: number, steps: readonly number[]): number {
+  const max = steps.at(-1) ?? size;
+  const min = steps[0] ?? size;
+  const t = max === min ? 1 : Math.log(size / min) / Math.log(max / min);
+  return Math.round(4 + t * 22);
+}
+
+/**
+ * The radial menu reachable with an open palm: everything needed to draw, recolour, erase and
+ * undo without touching the computer.
+ */
+export function createHandMenu(engine: DrawingEngine): MenuSource {
+  const editor = () => useEditorStore.getState();
+
+  const toolItem = (tool: ToolId): MenuItem => ({
+    id: `tool.${tool}`,
+    label: TOOL_LABELS[tool],
+    icon: tool,
+    active: editor().tool === tool,
+  });
+
+  const sizeItems = (): readonly MenuItem[] => {
+    const { tool, toolSettings } = editor();
+    if (!isStyledTool(tool)) {
+      return [];
+    }
+    const steps = sizeSteps(tool);
+    const current = toolSettings[tool].size;
+    return steps.map((size) => ({
+      id: `size.${size}`,
+      label: `${size} px`,
+      dot: dotFor(size, steps),
+      active: size === current,
+    }));
+  };
+
+  const colorItems = (): readonly MenuItem[] =>
+    DEFAULT_PALETTE.map((color) => ({
+      id: `color.${color.hex}`,
+      label: color.name,
+      swatch: color.hex,
+      active: editor().color === color.hex,
+    }));
+
+  const canvasItems = (): readonly MenuItem[] => {
+    const empty = engine.document.strokes.length === 0;
+    return [
+      { id: 'view.zoom-in', label: 'Zoom in', icon: 'zoom-in', keepOpen: true },
+      { id: 'view.fit', label: 'Fit drawing', icon: 'fit', disabled: empty },
+      { id: CLEAR_MENU_ITEM, label: 'Clear canvas', icon: 'clear', disabled: empty },
+      { id: 'view.reset', label: 'Reset view', icon: 'reset' },
+      { id: 'view.zoom-out', label: 'Zoom out', icon: 'zoom-out', keepOpen: true },
+    ];
+  };
+
+  return {
+    root: () => {
+      const { tool } = editor();
+      const { canUndo, canRedo } = engine.getSnapshot();
+      // Clockwise from the top: drawing tools at the top, undo on the left, redo on the right.
+      return [
+        toolItem('pen'),
+        {
+          id: 'color',
+          label: 'Colour',
+          icon: 'color',
+          swatch: editor().color,
+          children: colorItems,
+        },
+        { id: 'redo', label: 'Redo', icon: 'redo', disabled: !canRedo, keepOpen: true },
+        {
+          id: 'size',
+          label: 'Size',
+          icon: 'size',
+          disabled: !isStyledTool(tool),
+          children: sizeItems,
+        },
+        { id: 'canvas', label: 'Canvas', icon: 'canvas', children: canvasItems },
+        {
+          id: 'tools',
+          label: 'Tools',
+          icon: 'tools',
+          active: !['pen', 'eraser'].includes(tool),
+          children: () => MENU_TOOLS.map(toolItem),
+        },
+        { id: 'undo', label: 'Undo', icon: 'undo', disabled: !canUndo, keepOpen: true },
+        toolItem('eraser'),
+      ];
+    },
+    activate: (id) => {
+      const [group, value = ''] = id.split(/\.(.*)/s);
+      const state = editor();
+      switch (group) {
+        case 'tool':
+          state.selectTool(value as ToolId);
+          return;
+        case 'size':
+          state.setToolSize(Number(value));
+          return;
+        case 'color':
+          state.setColor(value);
+          if (!toolUsesColor(state.tool)) {
+            // Choosing a colour means drawing with it.
+            state.selectTool('pen');
+          }
+          return;
+        case 'undo':
+          engine.undo();
+          return;
+        case 'redo':
+          engine.redo();
+          return;
+        case 'view': {
+          const view = viewStore.getState();
+          if (value === 'zoom-in') {
+            view.zoomBy(ZOOM_STEP);
+          } else if (value === 'zoom-out') {
+            view.zoomBy(1 / ZOOM_STEP);
+          } else if (value === 'fit') {
+            view.fitTo(contentBounds(engine.document.strokes));
+          } else {
+            view.resetView();
+          }
+          return;
+        }
+      }
+    },
+  };
+}

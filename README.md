@@ -8,19 +8,20 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 5 of 11.** The 2D drawing studio works with
+> **Project status: early development, iteration 6 of 11.** The 2D drawing studio works with
 > mouse, pen and touch. The webcam pipeline tracks up to two hands locally, and you can **draw,
-> erase and pan with hand gestures**: pinch to draw, two fingers to erase, fist to pan. The
-> gesture engine has been verified with real MediaPipe fixtures and synthetic gesture recordings,
-> **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what exists and what
-> is next.
+> erase, pan, change tools and colours, undo and clear without touching the computer**: pinch to
+> draw, two fingers to erase, fist to pan, an open palm for the radial menu, two pinching hands
+> to pan, zoom and rotate. The gesture engine has been verified with real MediaPipe fixtures and
+> synthetic gesture recordings, **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md)
+> for exactly what exists and what is next.
 
-![AirCanvas in iteration 5: a stroke being drawn by a pinch gesture, the hand cursor, the gesture guide, the camera preview with the interaction region, and the Gestures panel](docs/images/workspace-iteration-5.png)
+![AirCanvas in iteration 6: the radial gesture menu open over a stroke, with Pen, Colour, Redo, Size, Canvas, Tools, Undo and Eraser around a close button, the camera preview showing an open palm, and the Hand tracking panel](docs/images/workspace-iteration-6.png)
 
-<sub>Screenshot of the running application (iteration 5, headless Chromium, 1440×860). The hand is
+<sub>Screenshot of the running application (iteration 6, headless Chromium, 1440×860). The hand is
 a **synthetic** landmark recording (a scripted sequence of poses) played back through the live
-pipeline, not a camera. The strokes on the canvas were drawn by that recording's pinch
-gestures.</sub>
+pipeline, not a camera. The stroke was drawn by that recording's pinch, and the menu was opened
+by its open palm held still.</sub>
 
 ## Features
 
@@ -98,8 +99,29 @@ gestures.</sub>
 | Pinch       | Thumb and index together         | Draw, or press with the current tool (shapes, select, hand) |
 | Two fingers | Index and middle up, hold 200 ms | Erase, with the eraser's size and mode                      |
 | Fist        | Close your hand, hold 120 ms     | Grab and pan the canvas                                     |
-| Open palm   | All fingers up                   | Recognised; opens the radial menu in iteration 6            |
-| Thumbs up   | Thumb up, fingers folded         | Recognised; confirms in iteration 6                         |
+| Open palm   | All fingers up, held still 0.7 s | Open the radial menu: point at an item, pinch to choose     |
+| Thumbs up   | Thumb up, fingers folded, hold   | Confirm (clearing the canvas)                               |
+| Fist        | (while asked to confirm)         | Cancel                                                      |
+
+#### Radial menu and two hands (iteration 6)
+
+| With two hands                  | Action                                                          |
+| ------------------------------- | --------------------------------------------------------------- |
+| Pinch with both hands           | Pan, zoom and rotate the canvas, which stays under both pinches |
+| Pinch with the other hand alone | Move it up or down to change the brush size                     |
+| Both palms open, hold 1 s       | Ask to clear the canvas (thumbs up clears, fist cancels)        |
+
+- **Radial menu:** opens at your fingertip and stays on screen. Pen, Colour (12 swatches), Redo,
+  Size (six presets), Canvas (zoom, fit, reset, clear), Tools (every other tool), Undo, Eraser.
+  Items are chosen by direction, so a small movement is enough; the centre goes back or closes.
+  It also works with the mouse, and closes with Escape, after 12 s idle or when your hand leaves.
+- **Drawing hand:** right or left (Hand tracking → Gestures). With both hands in view, that hand
+  draws and the other one zooms or sets the brush size.
+- **No stray ink:** the pinch that chooses a menu item, or that remains after a two-hand
+  gesture, has to be re-formed before it draws. A stroke that was really the start of a
+  two-hand pinch is discarded.
+- **Drift-free transforms:** the view is computed from where the gesture started, so moving your
+  hands back restores it exactly.
 
 - **Robust by design:** gestures are measured relative to the palm, so hand size and distance
   from the camera do not matter. The pinch starts and stops at different thresholds
@@ -113,15 +135,14 @@ gestures.</sub>
   region of the camera view (the dashed box in the preview) maps onto the whole canvas. Its size
   is adjustable, and **Centre on my hand** recentres it.
 - **Hand cursor:** a ring the size of the brush, a progress arc for holds, and hints for lost
-  tracking or a pinch that needs re-forming. The status bar, preview and hand cards show the
-  recognised gesture.
+  tracking or a pinch that needs re-forming. The second hand gets its own small ring. The status
+  bar, preview and hand cards show the recognised gesture and each hand's role.
 - **Gesture guide:** a compact card, toggled with `G` or the hand button in the top bar.
 - Details: [docs/gesture-recognition.md](docs/gesture-recognition.md).
 
 ### Planned
 
-Radial menu (open palm) and thumbs-up confirm · two-handed zoom and rotation ·
-layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
+Layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
 3D spatial drawing · smart shape recognition · replay and timelapse · calibration wizard ·
 performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
 
@@ -189,9 +210,19 @@ With the camera on, hold up your index finger. A ring cursor follows it across t
 thumb and index to draw with the current tool, and open them to stop. Hold up two fingers to
 erase, or make a fist to grab and move the canvas. Press `G` for the gesture guide.
 
+Hold an open palm still to open the **radial menu** at your fingertip. Point toward an item (it
+lights up) and pinch to choose it; point at the centre and pinch to go back or close. Undo and
+redo keep the menu open so you can repeat them.
+
+With both hands in view, your **drawing hand** draws and the other one modifies. Pinch with both
+hands to move, zoom and rotate the canvas as if holding it at two points. Pinch with the other
+hand alone and move it up or down to change the brush size. To clear the canvas, show both open
+palms for a second, then give a thumbs up (or make a fist to cancel). Clearing can be undone.
+
 The **Gestures** section of the Hand tracking tab turns hand control on and off. It also shows the
 live pinch ratio next to its thresholds, so you can set **Pinch sensitivity** for your hand. It
-also adjusts the **Erase hold** and the **Reach** of the interaction region; smaller means less arm
+also adjusts the **Erase hold**, the **Menu hold**, the **Drawing hand** (right or left),
+**Rotate with two hands**, and the **Reach** of the interaction region; smaller means less arm
 movement. Mouse and hands can both be used, but only one at a time acts on the canvas.
 
 ### Keyboard shortcuts
@@ -270,8 +301,10 @@ src/
   view/        View-transform operations: zoom/rotate at anchor, fit, adaptive grid spacing
   engine/      Stroke model, brushes, shapes, hit testing, commands, history, selection
   render/      Canvas renderer, background/grid, paths, pencil texture, HiDPI sizing
-  input/       Tool sessions shared by mouse and hands; pointer and wheel input; hand input
-  gestures/    Gesture features, classifier, state machine, interaction region, settings
+  input/       Tool sessions shared by mouse and hands; pointer and wheel input; hand input;
+               radial menu geometry and controller
+  gestures/    Gesture features, classifier, per-hand state machine, two-hand coordinator,
+               interaction region, settings
   camera/      Camera manager, error classification, resolutions, video frame source
   tracking/    Tracking worker and its core, worker client, session, stats, privacy guard
   hands/       Landmark topology, hand model, identity tracking, cursor filtering, recordings
@@ -322,13 +355,15 @@ Google about once a minute); AirCanvas blocks it inside the tracking worker and 
 panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
 Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
-## Known limitations (iteration 5)
+## Known limitations (iteration 6)
 
 - **Gestures have not been tried in front of a physical webcam yet.** The classifier was checked
   against real MediaPipe output for five photos, but none of them shows a pinch. The pinch
-  thresholds come from hand geometry and may need adjusting with **Pinch sensitivity**.
-- One hand controls the canvas. Open palm and thumbs up are recognised but have no action until
-  iteration 6, and the second hand has no role yet.
+  thresholds come from hand geometry and may need adjusting with **Pinch sensitivity**. The menu
+  hold, two-hand gestures and thumbs-up/fist answers were checked only with synthetic hands.
+- Two-hand zoom follows the ratio of the pinch distances, like touch pinch-zoom: pinches that
+  start close together zoom quickly. Crossing your hands during a two-hand gesture turns the
+  canvas around (switch off **Rotate with two hands** to avoid it).
 - The smoothing presets were tuned on **synthetic** noise. They have not been checked against a
   physical webcam and may need retuning.
 - Hand tracking has been verified with Chromium's fake camera (still photos), **not yet with a
@@ -339,7 +374,7 @@ Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 - One implicit layer (layers arrive in iteration 7).
 - Selections can be moved and deleted, but not yet scaled, rotated or recoloured.
 - Two-finger touch pinch and rotate are not supported yet. Trackpad pinch works (as Ctrl + wheel),
-  and two-handed gesture zoom arrives in iteration 6.
+  and so does the two-handed gesture zoom.
 - On the dark background the highlighter reads as a muted tint over empty canvas. Its blend mode
   only changes how it treats ink underneath it.
 - Very large drawings briefly show a scaled cached image while zooming, and re-render sharply once

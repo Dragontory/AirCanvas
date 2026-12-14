@@ -17,6 +17,17 @@ const ACCENT = '#8a8ff7';
 const EDGE_INSET = 12;
 const MIN_RADIUS = 5;
 const PAN_RADIUS = 14;
+const POINTER_RADIUS = 6;
+const SECONDARY_RADIUS = 9;
+
+const HOLD_HINTS: Readonly<Record<string, string>> = {
+  erase: 'Hold to erase',
+  pan: 'Hold to pan',
+  menu: 'Hold still for the menu',
+  clear: 'Keep both palms open to clear',
+  confirm: 'Hold to clear',
+  cancel: 'Hold to cancel',
+};
 
 /** Short hint under the cursor, or null. */
 export function cursorHint(cursor: HandCanvasCursor): string | null {
@@ -26,16 +37,67 @@ export function cursorHint(cursor: HandCanvasCursor): string | null {
   if (cursor.state === 'tracking-lost') {
     return 'Tracking lost';
   }
+  if (cursor.state === 'adjusting' && cursor.size !== null) {
+    return `Brush size ${cursor.size} px`;
+  }
+  if (cursor.hold !== null) {
+    return HOLD_HINTS[cursor.hold.kind] ?? null;
+  }
   if (cursor.blocked === 'rearm') {
-    return 'Open the pinch, then pinch to draw';
-  }
-  if (cursor.hold?.action === 'erase') {
-    return 'Hold to erase';
-  }
-  if (cursor.hold?.action === 'pan') {
-    return 'Hold to pan';
+    return cursor.mode === 'menu'
+      ? 'Open the pinch, then pinch to choose'
+      : 'Open the pinch, then pinch to draw';
   }
   return null;
+}
+
+/** The cursor is a small pointer (not the brush) while a menu or prompt is open. */
+function isPointer(cursor: HandCanvasCursor): boolean {
+  return cursor.mode !== 'normal' || cursor.state === 'transforming';
+}
+
+function ring(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  dashed: boolean,
+): void {
+  context.setLineDash(dashed ? [4, 4] : []);
+  // A dark halo under a light ring keeps the cursor visible on any background.
+  for (const [color, width] of [
+    ['rgba(0, 0, 0, 0.55)', 3.5],
+    ['#ffffff', 1.5],
+  ] as const) {
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.stroke();
+  }
+  context.setLineDash([]);
+}
+
+function dot(context: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(x, y, 2.5, 0, Math.PI * 2);
+  context.fill();
+}
+
+function progressArc(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  progress: number,
+): void {
+  context.strokeStyle = ACCENT;
+  context.lineWidth = 3;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.arc(x, y, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+  context.stroke();
 }
 
 /**
@@ -43,8 +105,10 @@ export function cursorHint(cursor: HandCanvasCursor): string | null {
  * tracking rate never redraw the drawing itself:
  *
  * - the provisional end of the stroke (not yet committed), in the ink colour and width;
- * - a ring the size of the brush (a fixed ring while panning), filled at the centre while drawing;
- * - a progress arc while a hold gesture (erase, pan) is building up;
+ * - a ring the size of the brush (a fixed ring while panning, a small pointer while a menu or
+ *   prompt is open), filled at the centre while drawing;
+ * - the second hand as a small ring, joined to the first by a line during a two-hand transform;
+ * - a progress arc while a hold gesture (erase, pan, menu, clear, confirm) is building up;
  * - a dashed ring, pinned to the edge, when the hand is outside the interaction region;
  * - a short hint for blocked or lost states.
  */
@@ -76,34 +140,53 @@ export function drawHandCursor(
     context.restore();
   }
 
-  const { x: rawX, y: rawY } = cursor.local;
-  const inside = rawX >= 0 && rawX <= style.width && rawY >= 0 && rawY <= style.height;
-  const x = clamp(rawX, EDGE_INSET, Math.max(EDGE_INSET, style.width - EDGE_INSET));
-  const y = clamp(rawY, EDGE_INSET, Math.max(EDGE_INSET, style.height - EDGE_INSET));
-  const radius = cursor.state === 'panning' ? PAN_RADIUS : Math.max(style.diameter / 2, MIN_RADIUS);
+  const pin = (point: { x: number; y: number }) => ({
+    inside: point.x >= 0 && point.x <= style.width && point.y >= 0 && point.y <= style.height,
+    x: clamp(point.x, EDGE_INSET, Math.max(EDGE_INSET, style.width - EDGE_INSET)),
+    y: clamp(point.y, EDGE_INSET, Math.max(EDGE_INSET, style.height - EDGE_INSET)),
+  });
+  const { inside, x, y } = pin(cursor.local);
+  const pointer = isPointer(cursor);
+  const radius =
+    cursor.state === 'panning'
+      ? PAN_RADIUS
+      : pointer
+        ? POINTER_RADIUS
+        : Math.max(style.diameter / 2, MIN_RADIUS);
   const faint = !inside || cursor.busy || cursor.state === 'tracking-lost';
 
   context.save();
-  context.globalAlpha = faint ? 0.55 : 1;
-  context.setLineDash(faint ? [4, 4] : []);
-  // A dark halo under a light ring keeps the cursor visible on any background.
-  for (const [color, width] of [
-    ['rgba(0, 0, 0, 0.55)', 3.5],
-    ['#ffffff', 1.5],
-  ] as const) {
-    context.strokeStyle = color;
-    context.lineWidth = width;
-    context.beginPath();
-    context.arc(x, y, radius, 0, Math.PI * 2);
-    context.stroke();
+  const second = cursor.secondary === null ? null : pin(cursor.secondary.local);
+  if (second !== null) {
+    if (cursor.state === 'transforming') {
+      context.strokeStyle = ACCENT;
+      context.globalAlpha = 0.8;
+      context.lineWidth = 1.5;
+      context.setLineDash([6, 5]);
+      context.beginPath();
+      context.moveTo(x, y);
+      context.lineTo(second.x, second.y);
+      context.stroke();
+      context.setLineDash([]);
+      dot(context, (x + second.x) / 2, (y + second.y) / 2, ACCENT);
+    }
+    context.globalAlpha = second.inside ? 0.9 : 0.5;
+    ring(context, second.x, second.y, SECONDARY_RADIUS, !second.inside);
+    if (cursor.secondary?.gripping === true) {
+      dot(context, second.x, second.y, ACCENT);
+    }
+    if (cursor.hold?.kind === 'clear') {
+      progressArc(context, second.x, second.y, SECONDARY_RADIUS + 6, cursor.hold.progress);
+    }
   }
-  context.setLineDash([]);
+
+  context.globalAlpha = faint ? 0.55 : 1;
+  ring(context, x, y, radius, faint);
 
   if (cursor.state === 'drawing') {
-    context.fillStyle = eraser ? '#ffffff' : style.color;
-    context.beginPath();
-    context.arc(x, y, 2.5, 0, Math.PI * 2);
-    context.fill();
+    dot(context, x, y, eraser ? '#ffffff' : style.color);
+  } else if (pointer) {
+    dot(context, x, y, cursor.state === 'selecting' ? ACCENT : '#ffffff');
   }
   if (cursor.state === 'panning') {
     context.strokeStyle = '#ffffff';
@@ -121,12 +204,7 @@ export function drawHandCursor(
     context.stroke();
   }
   if (cursor.hold !== null) {
-    context.strokeStyle = ACCENT;
-    context.lineWidth = 3;
-    context.lineCap = 'round';
-    context.beginPath();
-    context.arc(x, y, radius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cursor.hold.progress);
-    context.stroke();
+    progressArc(context, x, y, radius + 6, cursor.hold.progress);
   }
 
   const hint = cursorHint(cursor);

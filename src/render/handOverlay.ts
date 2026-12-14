@@ -29,11 +29,14 @@ export interface HandOverlayOptions {
   readonly region?: NormalizedRect | null;
 }
 
-/** The gesture to name next to each hand: the controller's debounced one, else the raw one. */
+/** The gesture to name next to each hand: the coordinator's debounced one, else the raw one. */
 function gestureFor(hand: AnalyzedHand, frame: AnalyzedFrame): GestureKind | null {
   const control = frame.control;
-  if (control !== null && control.handId === hand.tracked.id) {
+  if (control?.handId === hand.tracked.id) {
     return control.gesture;
+  }
+  if (control?.secondary?.handId === hand.tracked.id) {
+    return control.secondary.gesture;
   }
   return hand.gesture;
 }

@@ -12,19 +12,19 @@ npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --che
 
 ## Strategy
 
-| Layer          | Tooling                                               | What is verified                                                                                                                                                                                     |
-| -------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pure logic     | Vitest                                                | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                       |
-| Property-style | Vitest + seeded PRNG (`mulberry32`)                   | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                           |
-| Engine         | Vitest                                                | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                                                                                    |
-| Rendering      | Vitest + recording canvas stub + fake timers          | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                                                                                              |
-| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`          | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape, the shared input lock                                                                                              |
-| Gestures       | Vitest + real fixtures + scripted synthetic sequences | Classifier priorities and invariance, state-machine timing and loss handling, region maths; sequences played through the real session and hand input controller onto a real engine                   |
-| Hand model     | Vitest + synthetic hands + **real MediaPipe output**  | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                            |
-| Signal         | Vitest + seeded synthetic signals                     | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness |
-| Tracking       | Vitest + fake camera, fake worker, manual clock       | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                               |
-| UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording                                                                   |
-| Static         | `tsc` (strict), ESLint (type-aware), Prettier         | Types, hooks rules, consistent style                                                                                                                                                                 |
+| Layer          | Tooling                                               | What is verified                                                                                                                                                                                                                                         |
+| -------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pure logic     | Vitest                                                | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                                                                           |
+| Property-style | Vitest + seeded PRNG (`mulberry32`)                   | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                                                                               |
+| Engine         | Vitest                                                | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                                                                                                                                        |
+| Rendering      | Vitest + recording canvas stub + fake timers          | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                                                                                                                                                  |
+| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`          | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape, the shared input lock                                                                                                                                                  |
+| Gestures       | Vitest + real fixtures + scripted synthetic sequences | Classifier priorities and invariance, state-machine timing and loss handling, two-hand coordination, region and two-point transform maths, radial-menu targeting; sequences played through the real session and hand input controller onto a real engine |
+| Hand model     | Vitest + synthetic hands + **real MediaPipe output**  | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                                                                                |
+| Signal         | Vitest + seeded synthetic signals                     | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness                                                     |
+| Tracking       | Vitest + fake camera, fake worker, manual clock       | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                                                                                   |
+| UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording                                                                                                                       |
+| Static         | `tsc` (strict), ESLint (type-aware), Prettier         | Types, hooks rules, consistent style                                                                                                                                                                                                                     |
 
 Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared helpers live in
 `src/test/`:
@@ -99,6 +99,12 @@ tests the same cases and any failure reproduces exactly.
   gaps of 67, 300 and 700 ms mid-stroke, low-confidence frames, tracking stopping mid-stroke, two
   hands crossing, the controlling hand leaving, the mouse holding the canvas while a pinch starts,
   10 fps tracking.
+- Two hands: the second pinch arriving before, just after (< 300 ms) or well after the first;
+  either hand releasing first; one hand lost for 250 ms (resume) and 800 ms (end); hands crossing
+  mid-transform; pinches closer than the minimum span; zoom at its limits; the dominant hand
+  appearing mid-stroke (no role switch); both palms open (never the menu); a waving open palm
+  (no menu); the pinch that chose a menu item still held when the menu closes; the hand leaving
+  with the menu open; an empty canvas on a clear request.
 
 ## Automated tests vs. real-browser verification
 
@@ -315,7 +321,7 @@ synthetic playback, not a camera.
 
 **C. Physical webcam: not verified.** No gesture has been performed in front of a real camera.
 The pinch thresholds in particular are unmeasured on real pinches (see
-[gesture-recognition.md](gesture-recognition.md#8-limitations-and-what-is-not-yet-verified)).
+[gesture-recognition.md](gesture-recognition.md#11-limitations-and-what-is-not-yet-verified)).
 Suggested checklist (Windows, Chrome or Edge, a well-lit room):
 
 1. Start the camera. Open Hand tracking → Gestures and check that **Hand control** is on. Press
@@ -337,6 +343,84 @@ Suggested checklist (Windows, Chrome or Edge, a well-lit room):
    whole canvas should stay reachable without stretching.
 10. Draw with the mouse while pinching. The mouse stroke should not be interrupted ("Mouse in
     use").
+
+### Iteration 6 log
+
+**A. Automated tests (jsdom, no camera).** 598 tests pass (59 more than iteration 5; one session
+test was rewritten for dominant-hand roles). New coverage:
+
+- **similarity-transform maths** (`twoPointView`): identity, both pinch points pinned, pan, the
+  rotation dead zone (continuous, no snap), rotation off, zoom clamping about the midpoint, the
+  minimum span, and **no drift**: after 10,000 random frames, returning the hands restores the
+  starting view;
+- the per-hand machine's bindings, still menu hold, answer holds, back-dated selection, hold
+  restart on rebinding, and `abandon` with latching;
+- the coordinator: dominant-hand roles (left-handed too), no role switch mid-stroke, transform
+  start in either order, the 300 ms grace cancel, release latching, **one-hand dropout** (freeze,
+  resume, timeout), brush-size adjustment, menu (still vs moving palm), two-palm clear without
+  the menu, menu and confirm modes, dismissal when the hand leaves;
+- the radial menu: layout, edge clamping, direction targeting with hysteresis, choosing what was
+  targeted at the pinch start, keep-open items, nested levels and back, idle timeout; and the
+  app's menu tree (tools, sizes, colours, undo/redo, view);
+- the hand input controller with two hands on a real engine: the transform keeps the canvas
+  pinned to the pinches and draws nothing, a fresh stroke is discarded when the second hand
+  joins, an older one is kept, **hands crossing** keep one uninterrupted transform, brush size,
+  the menu chosen by hand (and the choosing pinch never draws), dismissal on hand loss, clear
+  confirmed by thumbs up, cancelled by fist, and "nothing to clear";
+- the UI: the menu opened by palm and used with the mouse (including a submenu and Escape), the
+  clear prompt answered by mouse, and the new Gestures settings.
+
+**B. Real application in headless Chromium (1440×860, `npm run dev`).** A 465-frame (15.5 s)
+two-hand landmark recording was generated from a scripted sequence with the app's
+`LandmarkRecorder` (not committed) and played through the live pipeline. Status-bar states,
+sampled every 30 ms:
+
+1. a pen stroke ("Drawing · Pinch", 1 stroke);
+2. an open palm held still: the menu opened about 700 ms later ("Menu · Open palm", 8 items);
+3. pointing up-right highlighted **Colour**, a pinch opened the 12-colour submenu, pointing
+   down-right highlighted **Coral**, and a pinch chose it and closed the menu;
+4. the next pinch was blocked until re-formed ("Hovering · Pinch"), then drew a coral stroke
+   (2 strokes);
+5. both hands pinching and spreading: "Two-hand transform · Pinch"; the view zoomed and turned
+   (10°); no stroke was added;
+6. the left hand pinching and rising alone: "Brush size · Point"; the pen went from 4 to 6 px;
+7. both palms open: after about 1.1 s the "Clear the canvas?" card appeared, with no menu; a
+   held thumbs up cleared the canvas (0 strokes);
+8. an open palm again: the menu; pointing left highlighted **Undo**, and a pinch restored both
+   strokes with the menu still open; pointing back to the centre ("Close") and pinching closed
+   it.
+
+The first run used a script that aimed at Ink instead of Coral (image x units are wider than y
+units); the menu correctly chose what was highlighted. Screenshots were inspected by eye: the
+menu ring, highlight and caption; the dashed line between the hands during the transform; the
+brush ring with "Brush size 5 px"; the confirmation card with pointer cursors for both hands.
+One defect was found and fixed: the empty-canvas hint showed through under the menu caption.
+There were no page errors, and no requests left the origin.
+
+The README screenshot (`docs/images/workspace-iteration-6.png`) is from this run. It shows
+synthetic playback, not a camera.
+
+**C. Physical webcam: not verified.** No two-hand gesture, menu or confirmation has been
+performed in front of a real camera. Suggested checklist (Windows, Chrome or Edge, both hands in
+view):
+
+1. Hold an open palm still. The arc should fill and the menu should open at your fingertip. Wave
+   the open hand instead: the menu should not open.
+2. Point toward **Colour**, pinch, point toward a colour, pinch. The menu should close. The next
+   stroke needs a fresh pinch and uses that colour.
+3. Open the menu, choose **Undo** a few times (it stays open), then point at the centre and pinch
+   to close it. Open it again and lower your hand out of view: it should close.
+4. Pinch with both hands and move them apart, together, and twist. The canvas should stay under
+   both pinches. Let go with one hand: nothing should be drawn by the other.
+5. Start a stroke and, within a third of a second, pinch with the other hand. The stroke should
+   disappear and the transform start. Start a longer stroke first: it should be kept.
+6. Pinch with the non-drawing hand only and move it up and down. The brush ring and "Brush size"
+   label should follow.
+7. Show both open palms for a second. The confirmation should appear (never the menu). Make a
+   fist to cancel; repeat and give a thumbs up to clear; undo with the menu or Ctrl+Z.
+8. Switch **Drawing hand** to Left and repeat step 2 with the left hand.
+9. During a two-hand transform, briefly hide one hand. The canvas should freeze, then continue
+   without jumping when the hand returns.
 
 ## Continuous integration
 

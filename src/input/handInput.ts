@@ -1,6 +1,12 @@
 import type { StrokeStyle } from '../engine/types';
-import type { BlockReason, EndReason } from '../gestures/gestureMachine';
-import type { GestureAction, GestureKind, InteractionState } from '../gestures/gestures';
+import type { ControlEndReason, ControlEvent, HoldKind } from '../gestures/coordinator';
+import type { BlockReason } from '../gestures/gestureMachine';
+import type {
+  CanvasAction,
+  ControlMode,
+  GestureKind,
+  InteractionState,
+} from '../gestures/gestures';
 import {
   mapToViewport,
   regionRect,
@@ -8,6 +14,7 @@ import {
   type RegionSettings,
   type Size,
 } from '../gestures/interactionRegion';
+import type { Similarity } from '../math/similarity';
 import type { Vec2 } from '../math/vec2';
 import {
   StrokeConditioner,
@@ -16,8 +23,10 @@ import {
 } from '../signal/strokeConditioner';
 import { createLiveValue, type LiveValue } from '../state/liveValue';
 import type { EraserMode, ToolId } from '../state/tools';
-import type { AnalyzedFrame } from '../tracking/handTrackingSession';
+import type { AnalyzedFrame, AnalyzedHand } from '../tracking/handTrackingSession';
+import { DEFAULT_TWO_POINT_OPTIONS, twoPointView } from '../view/viewTransform';
 import type { InputLock } from './inputLock';
+import { RadialMenuController, type MenuSource } from './radialMenu';
 import {
   NO_MODIFIERS,
   startToolSession,
@@ -44,6 +53,14 @@ export const HAND_CONDITIONER: Partial<ConditionerOptions> = {
   maxSpacing: 2,
   minCornerSegment: 6,
 };
+/** Moving the second hand's pinch up by this fraction of the canvas height doubles the size. */
+export const ADJUST_DOUBLING_FRACTION = 0.25;
+/** A clear confirmation that is not answered closes after this long. */
+export const PROMPT_TIMEOUT_MS = 10_000;
+/** "Nothing to clear" is shown this long. */
+export const NOTICE_MS = 1_500;
+/** The menu item that asks for the clear confirmation (handled here, not by the menu source). */
+export const CLEAR_MENU_ITEM = 'canvas.clear';
 
 export interface HandInputOptions {
   readonly context: ToolSessionContext;
@@ -56,6 +73,18 @@ export interface HandInputOptions {
   readonly getEraserMode: () => EraserMode;
   /** The canvas element's size in CSS pixels. */
   readonly getViewport: () => Size;
+  /** Replaces the view (two-hand transform). */
+  readonly setView: (view: Similarity) => void;
+  /** The current tool's brush size, or null for tools without one. */
+  readonly getBrushSize: () => number | null;
+  /** Sets the current tool's brush size (clamped and rounded by the store). */
+  readonly setBrushSize: (size: number) => void;
+  /** The radial menu's contents and actions. */
+  readonly menu: MenuSource;
+  readonly canClear: () => boolean;
+  readonly clear: () => void;
+  /** Tells the gesture coordinator what gestures mean now. */
+  readonly setMode: (mode: ControlMode) => void;
   readonly lock?: InputLock;
 }
 
@@ -63,15 +92,23 @@ export interface HandMapping {
   /** Map through the mirrored image (the preview's mirror setting). */
   readonly mirror: boolean;
   readonly region: RegionSettings;
+  /** Whether the two-hand transform rotates as well as pans and zooms. */
+  readonly twoHandRotation: boolean;
 }
 
-/** Everything the on-canvas hand cursor shows. Positions are viewport pixels. */
+/** A confirmation (or notice) shown on the canvas, answerable by hand or mouse. */
+export type HandPrompt =
+  | { readonly kind: 'clear'; readonly openedAt: number }
+  | { readonly kind: 'nothing-to-clear'; readonly openedAt: number };
+
+/** Everything the on-canvas hand cursors show. Positions are viewport pixels. */
 export interface HandCanvasCursor {
   readonly local: Vec2;
   readonly state: InteractionState;
+  readonly mode: ControlMode;
   readonly gesture: GestureKind | null;
-  readonly action: GestureAction | null;
-  readonly hold: { readonly action: GestureAction; readonly progress: number } | null;
+  readonly action: CanvasAction | null;
+  readonly hold: { readonly kind: HoldKind; readonly progress: number } | null;
   readonly blocked: BlockReason | null;
   /** The tool acting (or that a pinch would act as). */
   readonly tool: ToolId;
@@ -79,10 +116,14 @@ export interface HandCanvasCursor {
   readonly tail: readonly Vec2[];
   /** The mouse or pen holds the canvas, so gestures cannot act. */
   readonly busy: boolean;
+  /** The other hand, when two are tracked. */
+  readonly secondary: { readonly local: Vec2; readonly gripping: boolean } | null;
+  /** The brush size while the second hand adjusts it. */
+  readonly size: number | null;
 }
 
 interface ActiveSession {
-  readonly action: GestureAction;
+  readonly action: 'draw' | 'erase' | 'pan';
   readonly tool: ToolId;
   readonly session: ToolSession;
   /** Freehand strokes are densified through a centripetal Catmull-Rom conditioner. */
@@ -95,6 +136,22 @@ interface ActiveSession {
   pending: InputSample[];
   /** Provisional conditioner output after the last stable point. */
   tail: Vec2[];
+}
+
+interface Transform {
+  view: Similarity;
+  start: readonly [Vec2, Vec2];
+}
+
+interface Adjust {
+  readonly size: number;
+  readonly y: number;
+}
+
+/** The two points a hand provides: the index fingertip (cursor) and the palm centre (grip). */
+interface HandPoints {
+  readonly tip: InputSample;
+  readonly palm: InputSample;
 }
 
 const toTimed = (sample: InputSample): TimedPoint => ({
@@ -111,42 +168,74 @@ const fromTimed = (point: TimedPoint): InputSample => ({
 });
 
 /**
- * Hand input for the canvas: turns the gesture machine's begin/end events (published with each
- * analysed frame) into tool sessions, the same sessions mouse input uses.
+ * Hand input for the canvas: turns the gesture coordinator's events (published with each analysed
+ * frame) into canvas actions.
  *
  * - The cursor is the filtered index fingertip, mapped through the interaction region.
- * - A pinch acts as a press with the current tool; two fingers erase with the eraser's settings;
- *   a fist pans, following the palm.
- * - A stroke starts where the pinch started (the machine back-dates `begin`), from a short
- *   history of cursor positions.
- * - Freehand strokes pass through the stroke conditioner; stable points go to the engine, and
- *   the provisional tail is drawn by the cursor layer, so ink keeps up with the finger.
+ * - A pinch acts as a press with the current tool, through the same tool sessions mouse input
+ *   uses; two fingers erase with the eraser's settings; a fist pans, following the palm.
+ * - A stroke starts where the pinch started (back-dated), from a short cursor history. Freehand
+ *   strokes pass through the stroke conditioner; the provisional tail is drawn by the cursor
+ *   layer, so ink keeps up with the finger.
+ * - Two pinching hands transform the view from where the gesture started (`twoPointView`), so
+ *   nothing accumulates. The second hand pinching alone changes the brush size.
+ * - The radial menu and the clear confirmation are shown here and answered by hand or mouse;
+ *   while either is open, the coordinator is told to interpret gestures for it.
  */
 export class HandInputController {
   readonly cursor: LiveValue<HandCanvasCursor | null> = createLiveValue<HandCanvasCursor | null>(
     null,
   );
+  readonly menu: RadialMenuController;
+  readonly prompt: LiveValue<HandPrompt | null> = createLiveValue<HandPrompt | null>(null);
 
   private readonly options: HandInputOptions;
   private active: ActiveSession | null = null;
+  private transform: Transform | null = null;
+  private adjust: Adjust | null = null;
   private history: InputSample[] = [];
   private controllerId: number | null = null;
   private lastLocal: Vec2 | null = null;
+  private mode: ControlMode = 'normal';
+  private clearChosen = false;
+  private lastTime = 0;
 
   constructor(options: HandInputOptions) {
     this.options = options;
+    this.menu = new RadialMenuController(
+      {
+        root: () => options.menu.root(),
+        activate: (id) => {
+          if (id === CLEAR_MENU_ITEM) {
+            this.clearChosen = true;
+          } else {
+            options.menu.activate(id);
+          }
+        },
+      },
+      () => {
+        if (this.clearChosen) {
+          this.clearChosen = false;
+          this.requestClear(this.lastTime);
+        }
+        this.syncMode();
+      },
+    );
   }
 
   /** Processes one analysed frame (null when tracking stopped). */
   update(frame: AnalyzedFrame | null, mapping: HandMapping): void {
     const control = frame?.control ?? null;
     if (frame === null || control === null) {
-      this.finish('reset');
-      this.history = [];
-      this.lastLocal = null;
+      this.endAll();
+      this.menu.close('dismissed');
+      this.prompt.set(null);
+      this.syncMode();
       this.cursor.set(null);
       return;
     }
+    const time = frame.timestamp;
+    this.lastTime = time;
 
     const viewport = this.options.getViewport();
     const rect = regionRect(
@@ -154,84 +243,260 @@ export class HandInputController {
       frame.imageHeight > 0 ? frame.imageWidth / frame.imageHeight : 1,
       viewport.height > 0 ? viewport.width / viewport.height : 0,
     );
-    const toLocal = (point: Vec2): Vec2 =>
-      mapToViewport(toDisplayed(point, mapping.mirror), rect, viewport);
-    const hand = frame.hands.find((candidate) => candidate.tracked.id === control.handId);
-    const sample: InputSample | null =
-      hand === undefined
-        ? null
-        : { local: toLocal(hand.cursor.filtered), time: frame.timestamp, pressure: HAND_PRESSURE };
-    const grip: InputSample | null =
-      hand === undefined
-        ? null
-        : { local: toLocal(hand.cursor.palm), time: frame.timestamp, pressure: HAND_PRESSURE };
+    const pointsOf = (id: number | null): HandPoints | null => {
+      const hand: AnalyzedHand | undefined = frame.hands.find((each) => each.tracked.id === id);
+      if (hand === undefined) {
+        return null;
+      }
+      const sample = (point: Vec2): InputSample => ({
+        local: mapToViewport(toDisplayed(point, mapping.mirror), rect, viewport),
+        time,
+        pressure: HAND_PRESSURE,
+      });
+      return { tip: sample(hand.cursor.filtered), palm: sample(hand.cursor.palm) };
+    };
+    const primary = pointsOf(control.handId);
+    const secondary = pointsOf(control.secondary?.handId ?? null);
 
     if (control.handId !== this.controllerId) {
       this.controllerId = control.handId;
       this.history = [];
       this.lastLocal = null;
     }
-    if (sample !== null) {
-      this.history.push(sample);
-      while (this.history.length > 0 && sample.time - this.history[0]!.time > HISTORY_MS) {
+    if (primary !== null) {
+      this.history.push(primary.tip);
+      while (this.history.length > 0 && time - this.history[0]!.time > HISTORY_MS) {
         this.history.shift();
       }
-      this.lastLocal = sample.local;
+      this.lastLocal = primary.tip.local;
     }
 
     let started = false;
     for (const event of control.events) {
-      if (event.type === 'end') {
-        this.finish(event.reason);
-      } else if (sample !== null && grip !== null) {
-        this.begin(event.action, event.since, sample, grip);
-        started = true;
-      }
+      started = this.handle(event, primary, secondary, viewport, time) || started;
     }
-    // Safety net: never keep a session the machine no longer considers active.
+    // Safety net: never keep an action the coordinator no longer considers active.
     if (this.active !== null && control.action !== this.active.action) {
       this.finish('reset');
     }
-    if (this.active !== null && !started && sample !== null && grip !== null) {
-      this.feed(this.active.followsPalm ? grip : sample, control.tentative);
+    if (this.transform !== null && control.action !== 'transform') {
+      this.endTransform();
     }
+    if (this.adjust !== null && control.action !== 'adjust') {
+      this.adjust = null;
+    }
+
+    if (this.active !== null && !started && primary !== null) {
+      this.feed(this.active.followsPalm ? primary.palm : primary.tip, control.tentative);
+    }
+    if (this.transform !== null && primary !== null && secondary !== null) {
+      this.options.setView(
+        twoPointView(
+          this.transform.view,
+          this.transform.start,
+          [primary.tip.local, secondary.tip.local],
+          { ...DEFAULT_TWO_POINT_OPTIONS, rotate: mapping.twoHandRotation },
+        ),
+      );
+    }
+    if (this.adjust !== null && secondary !== null && viewport.height > 0) {
+      const rise =
+        (this.adjust.y - secondary.tip.local.y) / (viewport.height * ADJUST_DOUBLING_FRACTION);
+      this.options.setBrushSize(this.adjust.size * 2 ** rise);
+    }
+    if (this.menu.isOpen) {
+      this.menu.point(primary?.tip.local ?? null, time);
+    }
+    this.expirePrompt(time);
+    this.syncMode();
 
     if (control.state === 'no-hand' || this.lastLocal === null) {
       this.cursor.set(null);
       return;
     }
     const active = this.active;
+    const hold = control.hold;
     this.cursor.set({
       local: this.lastLocal,
       state: control.state,
+      mode: control.mode,
       gesture: control.gesture,
       action: control.action,
-      hold: control.hold,
+      hold,
       blocked: control.blocked,
       tool:
         active?.tool ??
-        (control.hold?.action === 'erase'
+        (hold?.kind === 'erase'
           ? 'eraser'
-          : control.hold?.action === 'pan'
+          : hold?.kind === 'pan'
             ? 'hand'
             : this.options.getTool()),
       tail:
-        active === null
+        active === null || active.conditioner === null
           ? []
-          : active.conditioner === null
-            ? []
-            : [...active.tail, ...active.pending.map((pending) => pending.local)],
+          : [...active.tail, ...active.pending.map((pending) => pending.local)],
       busy: this.options.lock?.owner === 'pointer',
+      secondary:
+        secondary === null || control.secondary === null
+          ? null
+          : { local: secondary.tip.local, gripping: control.secondary.gripping },
+      size: this.adjust === null ? null : this.options.getBrushSize(),
     });
   }
 
-  /** Ends any session (committing its stroke) and hides the cursor. */
+  /** Confirms the open prompt (thumbs up, or the mouse). */
+  confirmPrompt(): void {
+    const prompt = this.prompt.get();
+    this.prompt.set(null);
+    if (prompt?.kind === 'clear') {
+      this.options.clear();
+    }
+    this.syncMode();
+  }
+
+  /** Closes the open prompt without acting (fist, timeout, hand gone, or the mouse). */
+  cancelPrompt(): void {
+    this.prompt.set(null);
+    this.syncMode();
+  }
+
+  /** Ends any action (committing strokes), closes the menu and prompt, and hides the cursor. */
   dispose(): void {
-    this.finish('reset');
+    this.endAll();
+    this.menu.close('dismissed');
+    this.prompt.set(null);
+    this.syncMode();
     this.cursor.set(null);
   }
 
-  private begin(action: GestureAction, since: number, sample: InputSample, grip: InputSample) {
+  /** Returns whether a hand session started (its first samples are already delivered). */
+  private handle(
+    event: ControlEvent,
+    primary: HandPoints | null,
+    secondary: HandPoints | null,
+    viewport: Size,
+    time: number,
+  ): boolean {
+    if (event.type === 'end') {
+      if (event.action === 'transform') {
+        this.endTransform();
+      } else if (event.action === 'adjust') {
+        this.adjust = null;
+      } else {
+        this.finish(event.reason);
+      }
+      return false;
+    }
+    if (event.type === 'begin') {
+      switch (event.action) {
+        case 'transform':
+          if (primary !== null && secondary !== null) {
+            this.beginTransform(primary.tip.local, secondary.tip.local, event.resumed);
+          }
+          return false;
+        case 'adjust': {
+          const size = this.options.getBrushSize();
+          this.adjust =
+            size === null || secondary === null ? null : { size, y: secondary.tip.local.y };
+          return false;
+        }
+        default:
+          if (primary === null) {
+            return false;
+          }
+          this.begin(event.action, event.since, primary);
+          return true;
+      }
+    }
+    switch (event.trigger) {
+      case 'menu':
+        if (!this.menu.isOpen && this.prompt.get()?.kind !== 'clear' && primary !== null) {
+          this.menu.open(primary.tip.local, viewport, time);
+        }
+        break;
+      case 'select':
+        this.menu.choose(event.since, time);
+        break;
+      case 'confirm':
+        this.confirmPrompt();
+        break;
+      case 'cancel':
+        this.cancelPrompt();
+        break;
+      case 'clear':
+        this.requestClear(time);
+        break;
+      case 'dismiss':
+        this.menu.close('dismissed');
+        if (this.prompt.get()?.kind === 'clear') {
+          this.cancelPrompt();
+        }
+        break;
+    }
+    return false;
+  }
+
+  private requestClear(time: number): void {
+    this.menu.close('dismissed');
+    this.prompt.set(
+      this.options.canClear()
+        ? { kind: 'clear', openedAt: time }
+        : { kind: 'nothing-to-clear', openedAt: time },
+    );
+    this.syncMode();
+  }
+
+  private expirePrompt(time: number): void {
+    const prompt = this.prompt.get();
+    if (prompt === null) {
+      return;
+    }
+    const limit = prompt.kind === 'clear' ? PROMPT_TIMEOUT_MS : NOTICE_MS;
+    if (time - prompt.openedAt > limit) {
+      this.cancelPrompt();
+    }
+  }
+
+  /** Keeps the coordinator's mode in step with what is on screen. */
+  private syncMode(): void {
+    const mode: ControlMode =
+      this.prompt.get()?.kind === 'clear' ? 'confirm' : this.menu.isOpen ? 'menu' : 'normal';
+    if (mode !== this.mode) {
+      this.mode = mode;
+      if (mode !== 'normal') {
+        this.endAll();
+      }
+      this.options.setMode(mode);
+    }
+  }
+
+  private beginTransform(a: Vec2, b: Vec2, resumed: boolean): void {
+    if (this.transform === null && !resumed) {
+      this.finish('reset');
+      if (this.options.lock !== undefined && !this.options.lock.acquire('hand')) {
+        return;
+      }
+    } else if (this.transform === null) {
+      return;
+    }
+    // A resumed transform is re-anchored where the hands are now, so the canvas does not jump.
+    this.transform = { view: this.options.context.view.getView(), start: [a, b] };
+  }
+
+  private endTransform(): void {
+    if (this.transform !== null) {
+      this.transform = null;
+      this.options.lock?.release('hand');
+    }
+  }
+
+  private endAll(): void {
+    this.finish('reset');
+    this.endTransform();
+    this.adjust = null;
+  }
+
+  private begin(action: 'draw' | 'erase' | 'pan', since: number, hand: HandPoints): void {
     this.finish('reset');
     const { lock } = this.options;
     if (lock !== undefined && !lock.acquire('hand')) {
@@ -248,7 +513,7 @@ export class HandInputController {
     const followsPalm = action === 'pan';
     // A stroke starts where the pinch did, before the confirmation delay.
     const backDated = action === 'draw' ? this.history.filter((entry) => entry.time >= since) : [];
-    const samples = backDated.length > 0 ? backDated : [followsPalm ? grip : sample];
+    const samples = backDated.length > 0 ? backDated : [followsPalm ? hand.palm : hand.tip];
     const [first, ...rest] = samples as [InputSample, ...InputSample[]];
     const session = startToolSession(this.options.context, {
       tool,
@@ -315,9 +580,16 @@ export class HandInputController {
     active.tail = tail.map((point) => ({ x: point.x, y: point.y }));
   }
 
-  private finish(reason: EndReason): void {
+  private finish(reason: ControlEndReason): void {
     const active = this.active;
     if (active === null) {
+      return;
+    }
+    if (reason === 'cancelled') {
+      // The stroke was the start of a two-hand pinch: nothing is committed.
+      this.active = null;
+      active.session.cancel();
+      this.options.lock?.release('hand');
       return;
     }
     // A released or switched gesture drops its held-back input (the hook of the release);

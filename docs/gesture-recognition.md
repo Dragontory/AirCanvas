@@ -1,12 +1,12 @@
 # Gesture recognition
 
-How AirCanvas turns hand landmarks into gestures, and gestures into drawing, erasing and panning.
-The code lives in `src/gestures/` (pure and framework-free) and `src/input/handInput.ts` (which
-drives the canvas).
+How AirCanvas turns hand landmarks into gestures, and gestures into drawing, erasing, panning,
+menu choices and two-hand canvas control. The code lives in `src/gestures/` (pure and
+framework-free) and `src/input/` (`handInput.ts` drives the canvas, `radialMenu.ts` is the menu).
 
-Status: iteration 5. Point, pinch, two-finger erase and fist pan act on the canvas. Open palm
-and thumbs up are recognised and shown, but they have no action yet. The radial menu, confirm
-and two-hand gestures come in iteration 6.
+Status: iteration 6. One hand draws, erases, pans and opens the radial menu (open palm held
+still). With two hands: both pinching pans, zooms and rotates the canvas; the other hand alone
+sets the brush size; both palms open asks to clear, answered with thumbs up or a fist.
 
 ## 1. Pipeline
 
@@ -15,13 +15,15 @@ camera frame ─► MediaPipe Hand Landmarker (worker) ─► HandObservation (2
    └─► identity tracking (stable ids) ─► cursor filtering (One Euro: fingertip and palm centre)
    └─► analyzeHand (finger bends, palm size, pinch distance)
    └─► gestureFeatures ─► classifyGesture (per frame, per hand)
-   └─► GestureMachine (controlling hand only: timing, hysteresis, loss handling)
-         = AnalyzedFrame.control: state, debounced gesture, hold progress, begin/end events
-   └─► HandInputController: maps the cursor through the interaction region and runs the
-       same tool sessions the mouse uses (src/input/toolSessions.ts)
+   └─► ControlCoordinator: one GestureMachine per hand (timing, hysteresis, loss handling),
+       roles (drawing hand / other hand), modes (normal, menu, confirm), two-hand rules
+         = AnalyzedFrame.control: state, debounced gesture, hold progress, begin/end/trigger events
+   └─► HandInputController: maps the cursors through the interaction region, runs the same tool
+       sessions the mouse uses (src/input/toolSessions.ts), the two-hand view transform, the
+       brush-size adjustment, the radial menu and the clear confirmation
 ```
 
-The gesture machine runs inside `HandTrackingSession`, so recordings played back from a file
+The coordinator runs inside `HandTrackingSession`, so recordings played back from a file
 drive gestures exactly like the live camera. Tests use this too: scripted gesture sequences
 play through the real session, filters included.
 
@@ -107,12 +109,15 @@ The same idea applies to finger extension (the 0.45–0.55 dead band) and to tim
 
 ## 5. The state machine
 
-`GestureMachine` turns the per-frame labels into actions for one hand, the **controller**: the
-longest-tracked visible hand, which is the lowest id. The controller keeps control while
-briefly out of view, so a stroke never jumps to the other hand.
+`GestureMachine` turns one hand's per-frame labels into actions. Each tracked hand has its own
+machine; §8 describes how the coordinator combines them. What a gesture does is set by the
+machine's **bindings**, which the coordinator changes with the mode and the hand's role. The
+drawing hand's normal bindings are pinch → draw, two fingers → erase, fist → pan, open palm →
+menu.
 
-States: `no-hand`, `hovering`, `drawing`, `erasing`, `panning`, `tracking-lost`. The spec's
-`menu-open`, `selecting` and `transforming` states arrive with their gestures in iteration 6.
+States for one hand: `no-hand`, `hovering`, `drawing`, `erasing`, `panning`, `menu-open`,
+`selecting`, `confirming`, `tracking-lost`. Two-hand states (`transforming`, `adjusting`) come
+from the coordinator.
 
 ```
                  pinch ≥ 40 ms (armed, back-dated)         two fingers ≥ 200 ms   fist ≥ 120 ms
@@ -125,17 +130,20 @@ States: `no-hand`, `hovering`, `drawing`, `erasing`, `panning`, `tracking-lost`.
                                          └─ gone 500 ms ──► no-hand (reset; the pinch must be re-formed)
 ```
 
-| Timing              | Default | Purpose                                                                             |
-| ------------------- | ------- | ----------------------------------------------------------------------------------- |
-| `confirmMs`         | 40 ms   | A pinch must last about 2 frames: single-frame misclassifications do nothing.       |
-| `eraseHoldMs`       | 200 ms  | Two fingers must be held (the **Erase hold** slider, 0–600 ms).                     |
-| `panHoldMs`         | 120 ms  | A fist must be held.                                                                |
-| `releaseMs`         | 60 ms   | The active gesture must be gone this long before its action ends.                   |
-| `switchCooldownMs`  | 150 ms  | After an action ends, a _different_ action cannot start.                            |
-| `bridgeMs`          | 100 ms  | Tracking gaps this short are bridged: the stroke continues.                         |
-| `lossTimeoutMs`     | 500 ms  | Beyond this, everything resets.                                                     |
-| `displayDebounceMs` | 80 ms   | The displayed gesture name changes only after the new gesture has lasted this long. |
-| `minConfidence`     | 0.6     | Frames below this are treated as missing.                                           |
+| Timing              | Default | Purpose                                                                               |
+| ------------------- | ------- | ------------------------------------------------------------------------------------- |
+| `confirmMs`         | 40 ms   | A pinch must last about 2 frames: single-frame misclassifications do nothing.         |
+| `eraseHoldMs`       | 200 ms  | Two fingers must be held (the **Erase hold** slider, 0–600 ms).                       |
+| `panHoldMs`         | 120 ms  | A fist must be held.                                                                  |
+| `releaseMs`         | 60 ms   | The active gesture must be gone this long before its action ends.                     |
+| `switchCooldownMs`  | 150 ms  | After an action ends, a _different_ action cannot start.                              |
+| `bridgeMs`          | 100 ms  | Tracking gaps this short are bridged: the stroke continues.                           |
+| `lossTimeoutMs`     | 500 ms  | Beyond this, everything resets.                                                       |
+| `displayDebounceMs` | 80 ms   | The displayed gesture name changes only after the new gesture has lasted this long.   |
+| `minConfidence`     | 0.6     | Frames below this are treated as missing.                                             |
+| `menuHoldMs`        | 700 ms  | An open palm must be held **still** (the **Menu hold** slider, 400–1500 ms).          |
+| `stillTolerance`    | 0.35    | Palm movement (palm sizes) that restarts the menu hold: a waving hand never opens it. |
+| `answerHoldMs`      | 400 ms  | Thumbs up (confirm) or fist (cancel) must be held to answer a prompt.                 |
 
 Design points:
 
@@ -149,9 +157,11 @@ Design points:
 - **Cooldown.** Pinch → two fingers → fist, with each pose briefly passed through, cannot chain
   into draw → erase → pan. Rapidly changing gestures do nothing (tested with a 30 fps cycle
   through five poses).
-- **Re-arming.** A pinch already formed when the hand appears (or when hand control is turned
-  on) does not draw. The machine is armed only by a frame that is not a pinch, so the user must
-  open and re-close their fingers. The cursor says "Open the pinch, then pinch to draw". This
+- **Re-arming (latching).** A pinch already formed when the hand appears (or when hand control
+  is turned on) does not draw. The held gesture is _latched_ and acts only after a frame
+  without it, so the user must open and re-close their fingers. The same latch applies whenever
+  the coordinator takes an action away (`abandon`): after a menu choice, after a two-hand
+  transform, and on a mode change. The cursor says "Open the pinch, then pinch to draw". This
   prevents a stroke starting from wherever the hand happens to re-enter the camera's view.
 - **Display synchronisation.** When an action begins or ends, the displayed gesture snaps to
   the gesture that caused it. The label never contradicts the state (no "Drawing · Point").
@@ -237,13 +247,132 @@ without later re-shaping committed points.
 The hand cursor has its own transparent canvas layer above the drawing, so it updates without
 redrawing the drawing. It shows:
 
-- a ring the size of the acting brush at the current zoom;
+- a ring the size of the acting brush at the current zoom (a small pointer while the menu or a
+  prompt is open, or during a two-hand transform);
 - a filled centre while drawing, and four arrows while panning;
-- the progress arc for holds;
+- the other hand as a small ring (filled while it pinches), joined to the drawing hand by a
+  dashed line with a midpoint dot during a two-hand transform;
+- the progress arc for holds (erase, pan, menu, clear, confirm, cancel; on both hands for clear);
 - the provisional stroke tail;
-- hints for re-arming, tracking loss and "Mouse in use".
+- hints: re-arming, tracking loss, "Mouse in use", what a hold will do, and the brush size
+  while it is being adjusted.
 
-## 8. Limitations and what is not yet verified
+## 8. Two hands: roles, modes and the coordinator
+
+`ControlCoordinator` (`src/gestures/coordinator.ts`) runs one `GestureMachine` per hand and
+decides what each hand's gestures mean.
+
+**Roles.** The **drawing hand** is the user's dominant hand (the **Drawing hand** setting, right
+by default) when it is visible, otherwise whichever hand is. The other hand is the **modifier**.
+Roles change only while nothing is happening: a stroke never moves between hands, and a hand
+keeps its role while briefly out of view. A hand that loses its role has its held gesture
+latched (§5).
+
+**Modes.** The app sets the mode from what is on screen:
+
+| Mode      | Drawing hand                                                    | Other hand                      |
+| --------- | --------------------------------------------------------------- | ------------------------------- |
+| `normal`  | pinch draw, two fingers erase, fist pan, open palm (still) menu | pinch → transform or brush size |
+| `menu`    | pinch chooses the highlighted item                              | nothing                         |
+| `confirm` | thumbs up confirms, fist cancels                                | nothing                         |
+
+Every mode change ends any canvas action and latches held gestures, so the pinch that chose a
+menu item cannot start a stroke, and a fist that cancels cannot start panning. If the drawing
+hand leaves while a menu or prompt is open, the coordinator asks for it to close (`dismiss`).
+
+**Two-hand rules** (normal mode):
+
+| Situation                                           | Result                                                                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Both hands pinch                                    | `transform` begins (pan, zoom, rotate; §9).                                                                     |
+| Drawing hand pinched < 300 ms before the other hand | The stroke ends as `cancelled`: it was the start of the two-hand pinch, so nothing is committed.                |
+| Drawing hand pinched ≥ 300 ms before                | The stroke is kept (`switched`), then the transform begins.                                                     |
+| Either hand lets go                                 | The transform ends; **both** pinches are latched, so the remaining pinch neither draws nor resizes.             |
+| One hand briefly out of view (≤ 500 ms)             | The transform freezes. If the hand returns still pinching, it continues, re-anchored so nothing jumps.          |
+| One hand gone > 500 ms                              | The transform ends (`lost`).                                                                                    |
+| Other hand pinches alone for 250 ms                 | `adjust`: moving it up or down changes the brush size (below).                                                  |
+| Both palms open for 1 s                             | A clear request (§10). While the other hand shows an open palm, the drawing hand's palm does not open the menu. |
+
+Brush size while adjusting: `size = size₀ · 2^(rise / (0.25 · canvas height))`, where `rise` is
+how far the other hand's fingertip moved up since the adjustment began; it is clamped and
+rounded to the tool's range. Moving a quarter of the canvas height doubles or halves the size.
+
+## 9. Two-hand transform maths
+
+The view is a similarity transform `screen = s·R(θ)·world + t` (see
+`docs/drawing-engine.md`). When the transform starts, the coordinator records the view `V₀ =
+(s₀, θ₀, t₀)` and the two pinch points `a₀, b₀` (screen px). Every frame, with current points
+`a, b`:
+
+```
+m₀ = (a₀ + b₀)/2        m = (a + b)/2              midpoints
+d₀ = b₀ − a₀            d = b − a                  spans
+k  = |d| / |d₀|                                    zoom factor (1 if either span < 40 px)
+Δθ = wrap(∠d − ∠d₀), then dead zone: sign(Δθ)·max(0, |Δθ| − 4°)   (0 if rotation is off)
+s  = clamp(s₀·k, 0.1, 20)    θ = θ₀ + Δθ
+t  = (s/s₀)·R(Δθ)·(t₀ − m₀) + m
+```
+
+The world point under the starting midpoint stays under the current midpoint. Proof: that
+point is `w = V₀⁻¹(m₀)`, so `s₀R(θ₀)w = m₀ − t₀`; then
+`V(w) = (s/s₀)R(Δθ)(m₀ − t₀) + t = m`. Without clamping or the dead zone, a similarity is fixed
+by two point pairs, so **both pinch points stay pinned** to the canvas: it behaves like
+grabbing a sheet with two hands.
+
+**No drift.** The view is always computed from `V₀` and the starting points, never by adding
+per-frame increments. Returning the hands to where they started restores `V₀` exactly; a test
+checks this after 10,000 random frames. When a briefly lost hand returns, the transform is
+re-anchored (new `V₀`, new start points), so the canvas does not jump to where the hand would
+have been.
+
+The dead zone is continuous (rotation grows from 0 at 4°), so it does not snap. It stops the
+small twists of a zoom gesture from rotating the canvas. **Rotate with two hands** can be
+switched off.
+
+## 10. Radial menu and the clear confirmation
+
+**Opening.** An open palm held still for 700 ms opens the menu, centred on the index fingertip
+and moved inward so the whole menu (labels included) stays on screen. While the palm is held,
+the cursor shows the progress arc and "Hold still for the menu". Accidental opening is limited
+in four ways:
+
+- the palm must be still (it restarts if the palm moves more than 0.35 palm sizes);
+- the hold is long;
+- two open palms never open it;
+- after the menu closes, the palm must drop before it can open the menu again.
+
+**Choosing.** Items sit on a ring of radius 112 px, clockwise from the top. The highlighted item
+is chosen by **direction** from the centre, not by touching it. A small movement (about 50–120 px)
+reaches any item, which limits arm fatigue. Within 46 px of the centre, the centre is
+targeted: it goes back in a submenu and closes the menu at the top level. Further than about
+290 px, nothing is targeted. Sector and centre boundaries have hysteresis (7°, 8 px), so jitter
+on a boundary does not flicker. A pinch chooses the item that was highlighted **when the pinch
+started**: closing the fingers moves the fingertip, so the item under the end of the pinch may
+be a different one. The menu keeps 600 ms of target history for this.
+
+**Closing.** The menu closes when an item is chosen, from the centre, with Escape, with a mouse
+press outside it, after 12 s without the highlight changing, or when the hand leaves. Undo,
+redo and zoom keep it open, so they can be repeated. Items are buttons, so the menu also works
+with a mouse.
+
+| Item   | Does                                                                                  |
+| ------ | ------------------------------------------------------------------------------------- |
+| Pen    | Selects the pen                                                                       |
+| Colour | Submenu: the 12 palette colours (switches to the pen if the tool does not use colour) |
+| Redo   | Redo (stays open; disabled when unavailable)                                          |
+| Size   | Submenu: six sizes spread logarithmically over the current tool's range               |
+| Canvas | Submenu: zoom in, fit drawing, clear canvas…, reset view, zoom out                    |
+| Tools  | Submenu: pencil, marker, highlighter, line, rectangle, ellipse, select, hand          |
+| Undo   | Undo (stays open; disabled when unavailable)                                          |
+| Eraser | Selects the eraser                                                                    |
+
+**Clearing.** Both palms open for 1 s (or **Canvas → Clear canvas…** in the menu) shows a
+confirmation card at the top of the canvas, without blocking it. A thumbs up held for 400 ms
+clears; a fist held for 400 ms cancels; the card's buttons work with the mouse. The button
+being held fills up as the hold builds. Escape, 10 s without an answer, or the hand leaving
+cancels. Clearing is undoable. An empty canvas shows "Nothing to clear" instead of asking.
+
+## 11. Limitations and what is not yet verified
 
 - **No physical-camera verification of the gesture engine yet.** The thresholds come from five
   real MediaPipe fixtures (§2) and synthetic hands. None of the fixtures is a real _pinch_. The
@@ -261,21 +390,32 @@ redrawing the drawing. It shows:
 - **Pinch-induced cursor motion.** Closing the thumb onto the index finger moves the index tip
   slightly. Back-dating starts the stroke where the pinch began, which helps. The motion during
   the closing frames is still part of the stroke.
-- **One controlling hand.** The second hand is tracked and labelled but has no action until the
-  two-hand gestures in iteration 6.
+- **Two-hand zoom is sensitive when the pinches start close together.** The zoom factor is
+  the ratio of the pinch distances, as with touch pinch-zoom. Starting 60 px apart and spreading
+  to 250 px zooms about 4×. The 40 px minimum span only guards against the degenerate case.
+- **Crossing hands mid-transform** keeps both roles (the identity tracker holds the ids). The
+  hands' line then points the other way, so with rotation on the canvas turns by about 180°:
+  that is the pinned-points behaviour, but it is abrupt. Switch rotation off if this gets in
+  the way.
+- **Menu holds and answer holds are untested on real hands.** The 700 ms still hold, the
+  stillness tolerance and the thumbs-up/fist answers were checked only on synthetic poses.
 - **Lighting, skin tones, gloves, motion blur and hands at the image edge** are untested
   beyond the fixtures. The tracker's own limits apply (see `docs/hand-tracking.md`).
 
-## 9. Tests
+## 12. Tests
 
-| What                                                                                                                                                                                 | Where                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| Classifier on the real fixtures, synthetic poses, size and distance invariance, left hands, hysteresis, dead band                                                                    | `src/gestures/classifier.test.ts`                   |
-| State machine: confirmation, back-dating, single-frame noise, holds, cooldown, rapid switching, loss bridging, splitting, re-arming, low confidence, 10 fps, label/state consistency | `src/gestures/gestureMachine.test.ts`               |
-| Region maths: corners, uniform scale, clamping, mirroring                                                                                                                            | `src/gestures/interactionRegion.test.ts`            |
-| Session: control published per frame, enable/disable, threshold, **two hands crossing**, controller hand-over, centre on hand                                                        | `src/tracking/handTrackingSession.gestures.test.ts` |
-| Canvas: pinch draws (back-dated, densified), release hook dropped, erase (both modes), fist pans, loss splits strokes, re-arm, stop mid-stroke, shape tool, mouse lock               | `src/input/handInput.test.ts`                       |
-| UI: pinch draws through the whole app, Gestures panel, guide (button, `G`, close), hand cards                                                                                        | `src/app/App.gestures.test.tsx`                     |
+| What                                                                                                                                                                                                                                                                                                                                                             | Where                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Classifier on the real fixtures, synthetic poses, size and distance invariance, left hands, hysteresis, dead band                                                                                                                                                                                                                                                | `src/gestures/classifier.test.ts`                          |
+| State machine: confirmation, back-dating, single-frame noise, holds, cooldown, rapid switching, loss bridging, splitting, re-arming, low confidence, 10 fps, label/state consistency                                                                                                                                                                             | `src/gestures/gestureMachine.test.ts`                      |
+| Region maths: corners, uniform scale, clamping, mirroring                                                                                                                                                                                                                                                                                                        | `src/gestures/interactionRegion.test.ts`                   |
+| Bindings, still menu hold, answer holds, select back-dating, hold restart on rebinding, abandon + latch                                                                                                                                                                                                                                                          | `src/gestures/gestureMachine.test.ts`                      |
+| Coordinator: roles (dominant hand, left-handed, no switch mid-stroke), transform start, 300 ms grace cancel, release latch, **one-hand dropout** freeze/resume/timeout, brush size, menu (still vs moving palm), two-palm clear, menu/confirm modes, dismiss                                                                                                     | `src/gestures/coordinator.test.ts`                         |
+| **Similarity-transform maths**: identity, both points pinned, pan, dead zone, rotation off, zoom clamp, minimum span, no drift over 10,000 frames                                                                                                                                                                                                                | `src/view/viewTransform.test.ts`                           |
+| Radial menu: layout, edge clamping, targeting and hysteresis, choice at pinch start, keep-open items, nested levels and back, timeout                                                                                                                                                                                                                            | `src/input/radialMenu.test.ts`, `src/app/handMenu.test.ts` |
+| Session: control published per frame, enable/disable, threshold, **two hands crossing**, dominant hand and hand-over, centre on hand                                                                                                                                                                                                                             | `src/tracking/handTrackingSession.gestures.test.ts`        |
+| Canvas: pinch draws (back-dated, densified), release hook dropped, erase (both modes), fist pans, loss splits strokes, re-arm, stop mid-stroke, shape tool, mouse lock; two-hand transform pins the pinches, grace cancel, **hands crossing**, brush size, menu by hand, fresh pinch after choosing, dismiss on hand loss, clear confirm/cancel/nothing to clear | `src/input/handInput.test.ts`                              |
+| UI: pinch draws through the whole app, Gestures panel (incl. drawing hand, rotation, menu hold), guide, hand cards, menu (open by palm, mouse choice, submenu, Escape), clear prompt (cancel, clear)                                                                                                                                                             | `src/app/App.gestures.test.tsx`                            |
 
 The scripted sequences (`src/test/gestureFixtures.ts`) move synthetic hands through poses at
 30 fps, including gaps, low-confidence frames and a second hand. `src/test/gesturePlayback.ts`

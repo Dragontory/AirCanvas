@@ -90,25 +90,42 @@ describe('HandTrackingSession: gesture control', () => {
     expect(events.map((event) => event.type)).toEqual(['begin', 'end']);
   });
 
-  it('hands control to the remaining hand once the controller has been gone a while', () => {
+  it('draws with the dominant hand, keeps its role through a dropout, then hands over', () => {
     const playback = gesturePlayback();
     const frames = record(playback);
     playback.play([
       { pose: 'point', durationMs: 200, from: RIGHT, second: { pose: 'point', from: LEFT } },
-      // The right hand stays; the left hand (listed first by the tracker) leaves.
-      { pose: 'point', durationMs: 800 },
+      // The right hand leaves; the left hand stays.
+      { pose: null, durationMs: 800, second: { pose: 'point', from: LEFT } },
     ]);
     const idOf = (handedness: string) =>
       frames[0]!.hands.find((hand) => hand.tracked.handedness === handedness)!.tracked.id;
-    // The lowest id (the first hand identified) controls.
-    const first = Math.min(idOf('left'), idOf('right'));
-    expect(frames[0]!.control!.handId).toBe(first);
-    expect(first).toBe(idOf('left'));
-    // While the controller is briefly gone, it keeps control (tracking lost)...
+    // The right hand is dominant by default (the left hand was identified first).
+    expect(idOf('left')).toBeLessThan(idOf('right'));
+    expect(frames[5]!.control).toMatchObject({
+      handId: idOf('right'),
+      secondary: { handId: idOf('left') },
+    });
+    // While the drawing hand is briefly gone, it keeps its role (tracking lost)...
     const gone = frames.find((frame) => frame.timestamp > 300)!;
-    expect(gone.control).toMatchObject({ handId: idOf('left'), state: 'tracking-lost' });
+    expect(gone.control).toMatchObject({ handId: idOf('right'), state: 'tracking-lost' });
     // ...then the remaining hand takes over.
-    expect(frames.at(-1)!.control).toMatchObject({ handId: idOf('right'), state: 'hovering' });
+    expect(frames.at(-1)!.control).toMatchObject({
+      handId: idOf('left'),
+      state: 'hovering',
+      secondary: null,
+    });
+  });
+
+  it('follows the dominant-hand setting', () => {
+    const playback = gesturePlayback();
+    playback.session.setGestureSettings({ dominantHand: 'left' });
+    const frames = record(playback);
+    playback.play([
+      { pose: 'point', durationMs: 200, from: RIGHT, second: { pose: 'point', from: LEFT } },
+    ]);
+    const left = frames[0]!.hands.find((hand) => hand.tracked.handedness === 'left')!.tracked.id;
+    expect(frames.at(-1)!.control!.handId).toBe(left);
   });
 
   it('centres the interaction region on the hand, in displayed coordinates', () => {

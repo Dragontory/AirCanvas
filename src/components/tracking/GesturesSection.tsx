@@ -4,16 +4,24 @@ import { GESTURE_LABELS, INTERACTION_STATE_LABELS } from '../../gestures/gesture
 import { REACH_RANGE } from '../../gestures/interactionRegion';
 import {
   ERASE_HOLD_RANGE,
+  MENU_HOLD_RANGE,
   PINCH_RELEASE_FACTOR,
   PINCH_THRESHOLD_RANGE,
 } from '../../gestures/settings';
+import type { Handedness } from '../../hands/landmarks';
 import { InspectorSection } from '../inspector/InspectorSection';
 import { Field } from '../inspector/Field';
 import { Button } from '../ui/Button';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { Slider } from '../ui/Slider';
 import { Switch } from '../ui/Switch';
 
-/** Live readout of the controlling hand: state, gesture and pinch ratio. */
+const HAND_OPTIONS = [
+  { value: 'right', label: 'Right' },
+  { value: 'left', label: 'Left' },
+] as const satisfies readonly { value: Handedness; label: string }[];
+
+/** Live readout of the drawing hand: state, gesture and pinch ratio. */
 function ControlReadout() {
   const session = useTrackingSession();
   const pinchThreshold = useTrackingState((state) => state.preferences.gestures.pinchThreshold);
@@ -29,6 +37,7 @@ function ControlReadout() {
       gesture: control.gesture,
       handId: control.handId,
       pinch: hand?.features.pinchRatio ?? null,
+      secondary: control.secondary,
     };
   }, 100);
   if (readout === null) {
@@ -46,6 +55,12 @@ function ControlReadout() {
       <dd className="text-right text-ink-2">
         {readout.gesture === null ? '—' : GESTURE_LABELS[readout.gesture]}
         {readout.handId === null ? '' : ` · #${readout.handId}`}
+      </dd>
+      <dt className="text-ink-3">Other hand</dt>
+      <dd className="text-right text-ink-2">
+        {readout.secondary === null
+          ? '—'
+          : `${readout.secondary.gesture === null ? '—' : GESTURE_LABELS[readout.secondary.gesture]} · #${readout.secondary.handId}`}
       </dd>
       <dt className="text-ink-3">Pinch</dt>
       <dd className="text-right text-ink-2 tabular-nums">
@@ -117,6 +132,46 @@ export function GesturesSection() {
               }}
             />
           </Field>
+          <Field label="Menu hold" value={`${gestures.menuHoldMs} ms`}>
+            <Slider
+              label="Menu hold time"
+              min={MENU_HOLD_RANGE[0]}
+              max={MENU_HOLD_RANGE[1]}
+              step={50}
+              value={gestures.menuHoldMs}
+              valueText={`${gestures.menuHoldMs} milliseconds`}
+              onChange={(menuHoldMs) => {
+                session.setGestureSettings({ menuHoldMs });
+              }}
+            />
+          </Field>
+          <p className="mt-1 text-[10px] leading-snug text-ink-3">
+            How long to hold an open palm still to open the gesture menu.
+          </p>
+          <Field label="Drawing hand">
+            <SegmentedControl
+              label="Drawing hand"
+              options={HAND_OPTIONS}
+              value={gestures.dominantHand}
+              onChange={(dominantHand) => {
+                session.setGestureSettings({ dominantHand });
+              }}
+            />
+          </Field>
+          <p className="mt-1 text-[10px] leading-snug text-ink-3">
+            With both hands in view, this one draws; the other zooms the canvas or sets the brush
+            size.
+          </p>
+          <div className="mt-2.5">
+            <Switch
+              label="Rotate with two hands"
+              description="Twisting both pinches turns the canvas"
+              checked={gestures.twoHandRotation}
+              onChange={(twoHandRotation) => {
+                session.setGestureSettings({ twoHandRotation });
+              }}
+            />
+          </div>
           <Field label="Reach" value={`${reachPercent}%`}>
             <Slider
               label="Interaction region size"

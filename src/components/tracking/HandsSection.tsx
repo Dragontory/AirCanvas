@@ -15,7 +15,9 @@ const FINGER_LABELS = {
   pinky: 'Pinky',
 } as const;
 
-function HandCard({ hand }: { hand: AnalyzedHand }) {
+type HandRole = 'Drawing' | 'Modifier' | null;
+
+function HandCard({ hand, role }: { hand: AnalyzedHand; role: HandRole }) {
   const { tracked, analysis } = hand;
   const label = `Hand ${tracked.id}, ${handednessLabel(tracked.handedness)}`;
   return (
@@ -34,6 +36,12 @@ function HandCard({ hand }: { hand: AnalyzedHand }) {
         </span>
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        {role !== null && (
+          <>
+            <dt className="text-ink-3">Role</dt>
+            <dd className="text-right text-ink-2">{role}</dd>
+          </>
+        )}
         <dt className="text-ink-3">Gesture</dt>
         <dd className="text-right text-ink-2">
           {hand.gesture === 'none' ? '—' : GESTURE_LABELS[hand.gesture]}
@@ -100,7 +108,17 @@ export function HandsSection() {
       ) : (
         <div className="flex flex-col gap-2">
           {frame.hands.map((hand) => (
-            <HandCard key={hand.tracked.id} hand={hand} />
+            <HandCard
+              key={hand.tracked.id}
+              hand={hand}
+              role={
+                frame.control?.handId === hand.tracked.id
+                  ? 'Drawing'
+                  : frame.control?.secondary?.handId === hand.tracked.id
+                    ? 'Modifier'
+                    : null
+              }
+            />
           ))}
         </div>
       )}

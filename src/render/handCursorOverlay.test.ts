@@ -22,6 +22,9 @@ const HOVER: HandCanvasCursor = {
   tool: 'pen',
   tail: [],
   busy: false,
+  mode: 'normal',
+  secondary: null,
+  size: null,
 };
 
 function draw(cursor: HandCanvasCursor | null, style: Partial<HandCursorStyle> = {}) {
@@ -47,7 +50,7 @@ describe('drawHandCursor', () => {
   });
 
   it('shows hold progress as an arc around the ring', () => {
-    const calls = draw({ ...HOVER, hold: { action: 'erase', progress: 0.25 } });
+    const calls = draw({ ...HOVER, hold: { kind: 'erase', progress: 0.25 } });
     const arc = arcs(calls).at(-1)!;
     expect(arc[2]).toBe(18);
     expect(arc[4]! - arc[3]!).toBeCloseTo(Math.PI / 2, 9);
@@ -83,6 +86,6 @@ describe('cursorHint', () => {
     expect(cursorHint({ ...HOVER, blocked: 'rearm' })).toMatch(/Open the pinch/);
     expect(cursorHint({ ...HOVER, state: 'tracking-lost' })).toBe('Tracking lost');
     expect(cursorHint({ ...HOVER, busy: true })).toBe('Mouse in use');
-    expect(cursorHint({ ...HOVER, hold: { action: 'pan', progress: 0.5 } })).toBe('Hold to pan');
+    expect(cursorHint({ ...HOVER, hold: { kind: 'pan', progress: 0.5 } })).toBe('Hold to pan');
   });
 });

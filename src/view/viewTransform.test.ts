@@ -11,6 +11,7 @@ import {
   rotationInDegrees,
   screenToWorld,
   stepViewRotation,
+  twoPointView,
   visibleWorldBounds,
   worldToScreen,
   zoomViewAt,
@@ -145,5 +146,125 @@ describe('adaptiveGridSpacing', () => {
       const ratio = adaptiveGridSpacing(scale) / 24;
       expect(Math.log2(ratio)).toBe(Math.round(Math.log2(ratio)));
     }
+  });
+});
+
+describe('twoPointView', () => {
+  const V0: Similarity = { scale: 1.5, rotation: 0.3, tx: 40, ty: -20 };
+  const A = { x: 200, y: 300 };
+  const B = { x: 500, y: 300 };
+  const EXACT = { rotate: true, rotationDeadZone: 0, minSpan: 40 };
+
+  it('leaves the view unchanged while the hands have not moved', () => {
+    const view = twoPointView(V0, [A, B], [A, B]);
+    expect(view.scale).toBeCloseTo(V0.scale, 12);
+    expect(view.rotation).toBeCloseTo(V0.rotation, 12);
+    expect(view.tx).toBeCloseTo(V0.tx, 9);
+    expect(view.ty).toBeCloseTo(V0.ty, 9);
+  });
+
+  it('keeps the canvas pinned to both hands: each hand stays on the same world point', () => {
+    const a = { x: 150, y: 260 };
+    const b = { x: 610, y: 420 };
+    const view = twoPointView(V0, [A, B], [a, b], EXACT);
+    for (const [before, after] of [
+      [A, a],
+      [B, b],
+    ] as const) {
+      const world = screenToWorld(V0, before);
+      const screen = worldToScreen(view, world);
+      expect(screen.x).toBeCloseTo(after.x, 9);
+      expect(screen.y).toBeCloseTo(after.y, 9);
+    }
+  });
+
+  it('pans with the midpoint when the span is unchanged', () => {
+    const view = twoPointView(
+      V0,
+      [A, B],
+      [
+        { x: A.x + 30, y: A.y - 10 },
+        { x: B.x + 30, y: B.y - 10 },
+      ],
+    );
+    expect(view).toMatchObject({ scale: V0.scale, rotation: V0.rotation });
+    expect(view.tx).toBeCloseTo(V0.tx + 30, 9);
+    expect(view.ty).toBeCloseTo(V0.ty - 10, 9);
+  });
+
+  it('ignores small rotation but stays continuous beyond the dead zone', () => {
+    const turn = (angle: number) => {
+      const m = { x: 350, y: 300 };
+      const half = 150;
+      return [
+        { x: m.x - half * Math.cos(angle), y: m.y - half * Math.sin(angle) },
+        { x: m.x + half * Math.cos(angle), y: m.y + half * Math.sin(angle) },
+      ] as const;
+    };
+    const deg = Math.PI / 180;
+    expect(twoPointView(V0, [A, B], turn(3 * deg)).rotation).toBeCloseTo(V0.rotation, 12);
+    expect(twoPointView(V0, [A, B], turn(4.01 * deg)).rotation - V0.rotation).toBeCloseTo(
+      0.01 * deg,
+      9,
+    );
+    expect(twoPointView(V0, [A, B], turn(30 * deg)).rotation - V0.rotation).toBeCloseTo(
+      26 * deg,
+      9,
+    );
+    const noRotation = { ...EXACT, rotate: false };
+    expect(twoPointView(V0, [A, B], turn(30 * deg), noRotation).rotation).toBe(V0.rotation);
+  });
+
+  it('clamps zoom at the limits around the midpoint', () => {
+    const far = twoPointView(
+      V0,
+      [A, B],
+      [
+        { x: -5000, y: 300 },
+        { x: 5700, y: 300 },
+      ],
+    );
+    expect(far.scale).toBe(MAX_ZOOM);
+    const near = twoPointView(
+      V0,
+      [A, B],
+      [
+        { x: 349, y: 300 },
+        { x: 391, y: 300 },
+      ],
+    );
+    expect(near.scale).toBeGreaterThanOrEqual(MIN_ZOOM);
+    // The midpoint still carries the same world point.
+    const mid = worldToScreen(far, screenToWorld(V0, { x: 350, y: 300 }));
+    expect(mid.x).toBeCloseTo(350, 6);
+    expect(mid.y).toBeCloseTo(300, 6);
+  });
+
+  it('does not zoom or rotate when the hands are too close together', () => {
+    const view = twoPointView(V0, [A, { x: A.x + 10, y: A.y }], [A, { x: A.x + 30, y: A.y + 20 }]);
+    expect(view.scale).toBe(V0.scale);
+    expect(view.rotation).toBe(V0.rotation);
+  });
+
+  it('accumulates no drift over 10,000 frames: returning the hands restores the view exactly', () => {
+    const random = mulberry32(7);
+    let view = V0;
+    for (let frame = 0; frame < 10_000; frame += 1) {
+      const jitter = () => (random() - 0.5) * 400;
+      view = twoPointView(
+        V0,
+        [A, B],
+        [
+          { x: A.x + jitter(), y: A.y + jitter() },
+          { x: B.x + jitter(), y: B.y + jitter() },
+        ],
+      );
+    }
+    expect(view).not.toEqual(V0);
+    view = twoPointView(V0, [A, B], [A, B]);
+    expect(view.scale).toBe(V0.scale);
+    expect(view.rotation).toBeCloseTo(V0.rotation, 15);
+    expect(view.tx).toBeCloseTo(V0.tx, 10);
+    expect(view.ty).toBeCloseTo(V0.ty, 10);
   });
 });

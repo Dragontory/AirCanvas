@@ -84,6 +84,8 @@ describe('drawHandOverlay', () => {
         blocked: null,
         tentative: true,
         events: [],
+        mode: 'normal',
+        secondary: null,
       },
     };
     const label = draw(controlled).find((call) => call.method === 'fillText')!.args[0];

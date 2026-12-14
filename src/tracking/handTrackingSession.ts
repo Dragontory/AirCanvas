@@ -14,12 +14,13 @@ import {
 } from '../gestures/classifier';
 import { gestureFeatures, type GestureFeatures } from '../gestures/features';
 import {
-  GestureMachine,
-  machineConfig,
-  type GestureEvent,
-  type GestureUpdate,
-} from '../gestures/gestureMachine';
-import type { GestureKind } from '../gestures/gestures';
+  ControlCoordinator,
+  DEFAULT_COORDINATOR_TIMING,
+  type CoordinatorConfig,
+  type ControlUpdate,
+} from '../gestures/coordinator';
+import { machineConfig } from '../gestures/gestureMachine';
+import type { ControlMode, GestureKind } from '../gestures/gestures';
 import {
   centeredOn,
   DEFAULT_REGION,
@@ -114,10 +115,15 @@ export interface AnalyzedHand {
   readonly gesture: GestureKind;
 }
 
-/** The gesture state machine's output for the hand that controls the canvas. */
-export interface HandControl extends GestureUpdate {
-  /** The controlling hand, which may be briefly out of view (state `tracking-lost`). */
-  readonly handId: number | null;
+/** What the hands are doing to the canvas this frame (see `gestures/coordinator.ts`). */
+export type HandControl = ControlUpdate;
+
+function coordinatorConfig(settings: GestureSettings): CoordinatorConfig {
+  return {
+    machine: machineConfig(settings),
+    dominantHand: settings.dominantHand,
+    timing: DEFAULT_COORDINATOR_TIMING,
+  };
 }
 
 export interface AnalyzedFrame {
@@ -210,9 +216,9 @@ export class HandTrackingSession {
   private readonly tracker: TrackerClient;
   private readonly identity = new HandIdentityTracker();
   private readonly cursors = new HandCursorTracker(DEFAULT_SMOOTHING);
-  private readonly machine = new GestureMachine(machineConfig(DEFAULT_GESTURE_SETTINGS));
-  /** The hand whose gestures control the canvas. */
-  private controllerId: number | null = null;
+  private readonly coordinator = new ControlCoordinator(
+    coordinatorConfig(DEFAULT_GESTURE_SETTINGS),
+  );
   private readonly recorder = new LandmarkRecorder();
   private frameSource: FrameSource | null = null;
   private player: RecordingPlayer | null = null;
@@ -367,10 +373,19 @@ export class HandTrackingSession {
     const previous = this.state.preferences.gestures;
     const gestures = { ...previous, ...patch };
     this.updatePreferences({ gestures });
-    this.machine.setConfig(machineConfig(gestures));
+    this.coordinator.setConfig(coordinatorConfig(gestures));
     if (gestures.enabled !== previous.enabled) {
       this.resetControl();
     }
+  }
+
+  /**
+   * Switches what gestures mean: drawing, the radial menu (pinch chooses) or a confirmation
+   * prompt (thumbs up confirms, fist cancels). Held gestures must be released before they act in
+   * the new mode. Set by the input layer that shows the menu or prompt.
+   */
+  setControlMode(mode: ControlMode): void {
+    this.coordinator.setMode(mode);
   }
 
   setInteractionRegion(patch: Partial<RegionSettings>): void {
@@ -617,33 +632,21 @@ export class HandTrackingSession {
     });
   }
 
-  /**
-   * Runs the gesture state machine for the controlling hand. The controller is the longest-tracked
-   * visible hand (lowest id). It keeps control while briefly out of view, so a stroke never jumps
-   * to the other hand; once the machine has forgotten it, another hand can take over.
-   */
+  /** Runs the gesture coordinator on this frame's hands (see `gestures/coordinator.ts`). */
   private updateControl(time: number, hands: readonly AnalyzedHand[]): HandControl {
-    const visible = (id: number | null) => hands.find((hand) => hand.tracked.id === id);
-    let id = this.controllerId;
-    if (id !== null && visible(id) === undefined && !this.machine.engaged) {
-      id = null;
-    }
-    id ??= hands[0]?.tracked.id ?? null;
-    const events: GestureEvent[] = [];
-    if (id !== this.controllerId) {
-      if (this.controllerId !== null) {
-        events.push(...this.machine.reset(time).events);
-      }
-      this.controllerId = id;
-    }
-    const update = this.machine.update(time, visible(id)?.features ?? null);
-    return { ...update, events: [...events, ...update.events], handId: id };
+    return this.coordinator.update(
+      time,
+      hands.map((hand) => ({
+        id: hand.tracked.id,
+        handedness: hand.tracked.handedness,
+        features: hand.features,
+      })),
+    );
   }
 
-  /** Forgets the controlling hand and its gesture state (the input side ends its actions). */
+  /** Forgets both hands and their gesture state (the input side ends its actions). */
   private resetControl(): void {
-    this.machine.reset(this.now());
-    this.controllerId = null;
+    this.coordinator.reset(this.now());
   }
 
   private resetTimings(): void {

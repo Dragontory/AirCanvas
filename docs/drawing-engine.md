@@ -131,6 +131,13 @@ there, and the scale is chosen so that the extent fits the viewport minus 48 px 
 `s = min(W_avail / w_rot, H_avail / h_rot)`. The bounds' centre is then anchored at the viewport
 centre. The current rotation is preserved.
 
+**Two-point transform (two-hand gestures).** `twoPointView(V₀, [a₀, b₀], [a, b])` returns the
+view that keeps the canvas pinned under two moving points: the midpoint carries the same world
+point, the scale follows the distance ratio and the rotation follows the angle of `b − a`
+(with an optional dead zone). It is always computed from the view and points at the start of the
+gesture, so it cannot drift. The derivation is in
+[gesture-recognition.md](gesture-recognition.md#9-two-hand-transform-maths).
+
 **Tests.** Unit tests check:
 
 - screen ↔ world round-trips for random views;
@@ -138,7 +145,9 @@ centre. The current rotation is preserved.
 - that a random sequence of 1,000 zoom, rotate and pan operations, reversed exactly, returns
   to the identity within 1e-9;
 - that 15° snapping wraps after a full turn;
-- the fit maths, including rotated content.
+- the fit maths, including rotated content;
+- that the two-point transform pins both points, and restores the starting view exactly after
+  10,000 random frames.
 
 ### Where the view lives
 

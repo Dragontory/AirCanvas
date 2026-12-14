@@ -8,10 +8,10 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **5 of 11 — complete**, awaiting review                            |
-| Next iteration     | 6 — Radial menu and two-handed interaction                         |
-| Approx. completion | ~45%                                                               |
-| Last updated       | 2026-12-13                                                         |
+| Current iteration  | **6 of 11 — complete**, awaiting review                            |
+| Next iteration     | 7 — Layers, projects, persistence and export                       |
+| Approx. completion | ~55%                                                               |
+| Last updated       | 2026-12-14                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
 ### Working agreement
@@ -31,8 +31,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 3   | Camera pipeline and hand tracking                | ✅ Complete |
 | 4   | Signal processing and stroke smoothing           | ✅ Complete |
 | 5   | Gesture engine and hands-free drawing            | ✅ Complete |
-| 6   | Radial menu and two-handed interaction           | ⏳ Next     |
-| 7   | Layers, projects, persistence and export         | Planned     |
+| 6   | Radial menu and two-handed interaction           | ✅ Complete |
+| 7   | Layers, projects, persistence and export         | ⏳ Next     |
 | 8   | AR drawing mode and smart shape recognition      | Planned     |
 | 9   | Spatial (3D) drawing mode                        | Planned     |
 | 10  | Replay and timelapse, settings, calibration      | Planned     |
@@ -168,14 +168,44 @@ Hand-off to iteration 6: `GestureMachine` already classifies open palm and thumb
 labelled in `AnalyzedFrame` but has no action yet. Two-hand gestures need a controller for a hand
 pair alongside the single-hand machine.
 
-## 6. Radial menu and two-handed interaction
+## 6. Radial menu and two-handed interaction ✅
 
-- [ ] Open-palm hold opens a radial menu near the hand; pinch to select; nested submenus
-- [ ] Options: pen, eraser, brush size, colour, undo, redo, shapes, canvas controls; cancel; edge clamping
-- [ ] Two-hand pinch: translate/zoom/rotate relative to gesture start (no accumulated drift)
-- [ ] Dominant-hand setting; non-dominant modifiers (e.g. brush width)
-- [ ] Thumbs-up confirm; two-open-palms clear request with hold + explicit confirmation
-- [ ] Tests: similarity-transform maths, one-hand dropout, hands crossing
+**Goal:** draw, recolour, erase, undo and clear without touching the computer; use both hands.
+
+- [x] One `GestureMachine` per hand, with per-mode **bindings** (what each gesture does), still
+      holds and latching (`abandon`: a taken-away gesture must be released before it acts)
+- [x] `ControlCoordinator`: roles (dominant hand draws when visible, never switched mid-action),
+      modes (normal, menu, confirm), two-hand rules; new states `transforming`, `adjusting`,
+      `menu-open`, `selecting`, `confirming`
+- [x] Radial menu: open palm held still (700 ms, configurable 400–1500 ms) opens it at the
+      fingertip, clamped on screen, with an opening animation; direction targeting with
+      hysteresis; pinch chooses what was highlighted when the pinch started; nested levels;
+      centre = back/close; closes on choice, Escape, outside click, 12 s idle or hand loss; works
+      with the mouse
+- [x] Menu: Pen, Colour (12 swatches), Redo, Size (6 log-spaced presets), Canvas (zoom in/out,
+      fit, reset, clear…), Tools (pencil, marker, highlighter, line, rectangle, ellipse, select,
+      hand), Undo, Eraser; undo/redo/zoom keep it open; unavailable items disabled
+- [x] Two-hand pinch: pan/zoom/rotate from the gesture's start (`twoPointView`; both pinch points
+      pinned, 4° continuous rotation dead zone, rotation can be switched off); no drift; a fresh
+      stroke (< 300 ms) is discarded when the second hand joins; release latches both pinches;
+      one-hand dropout freezes and resumes re-anchored, or ends after 500 ms
+- [x] Other hand alone: brush size (pinch 250 ms, then up/down; ×2 per quarter canvas height)
+- [x] Two open palms (1 s) → clear confirmation card; thumbs up (400 ms) clears, fist (400 ms)
+      cancels, buttons for the mouse, 10 s timeout; "Nothing to clear" on an empty canvas;
+      clearing is undoable
+- [x] Settings: drawing hand (right/left), rotate with two hands, menu hold; role row on hand
+      cards; secondary cursor, transform line, brush-size label and hold arcs in the cursor layer;
+      guide card updated
+- [x] Tests: similarity-transform maths (incl. 10,000-frame drift), one-hand dropout, hands
+      crossing, grace cancel, menu targeting, mode latching, UI menu and prompt; 598 tests
+- [x] `docs/gesture-recognition.md` §8–10
+- [ ] Physical-webcam verification of the menu, two-hand gestures and answers: **not done**
+      (synthetic two-hand playback in headless Chromium only; see `docs/testing.md`, iteration
+      6 log, part C)
+
+Hand-off to iteration 7: the menu tree lives in `src/app/handMenu.ts`, so new commands (layers,
+save, export) can be added as items or a submenu. The engine still has one implicit layer
+(`layerId` on strokes); every new control must also be reachable by the mouse.
 
 ## 7. Layers, projects, persistence and export
 
@@ -253,3 +283,9 @@ pair alongside the single-hand machine.
 | 2026-12-13 | Interaction region in displayed coordinates with the viewport's aspect   | Mirror-correct mapping that follows the preview; uniform scale keeps circles round         |
 | 2026-12-13 | Uncertain samples held back and dropped on release (≤ 150 ms)            | Removes the release hook without delaying committed ink by more than 150 ms                |
 | 2026-12-13 | Gesture guide is a floating card, not a dialog                           | A modal would block the canvas and could not be dismissed by hand                          |
+| 2026-12-14 | One gesture machine per hand, combined by a pure coordinator             | Timing and loss handling stay per hand; two-hand rules are testable on features alone      |
+| 2026-12-14 | Gesture meaning set by bindings per mode, latched on every mode change   | The pinch that chooses a menu item, or answers a prompt, can never draw                    |
+| 2026-12-14 | Two-hand view computed from the gesture's start, not per-frame deltas    | No drift; both pinch points stay pinned; resumption re-anchors instead of jumping          |
+| 2026-12-14 | Strokes younger than 300 ms are discarded when the second hand pinches   | Two pinches are never exactly simultaneous; the first one should not leave ink             |
+| 2026-12-14 | Menu items chosen by direction; choice taken at the pinch start          | Small movements reach every item; closing the fingers cannot change the choice             |
+| 2026-12-14 | Clear confirmation is a non-modal card answered by gesture or mouse      | A modal dialog could not be answered by hand; clearing stays undoable                      |

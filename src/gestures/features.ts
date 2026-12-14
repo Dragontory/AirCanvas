@@ -1,5 +1,6 @@
 import type { HandAnalysis } from '../hands/handModel';
 import { FINGER_NAMES, LANDMARK, type FingerName, type HandObservation } from '../hands/landmarks';
+import type { Vec2 } from '../math/vec2';
 import { distance3 } from '../math/vec3';
 
 /**
@@ -24,6 +25,13 @@ export interface GestureFeatures {
   readonly thumbUpAngle: number;
   /** 1 = palm faces the camera, −1 = back of the hand does. */
   readonly palmFacing: number;
+  /**
+   * Palm centre in the image, in image-height units (x scaled by the aspect ratio), for
+   * "held still" checks.
+   */
+  readonly palm: Vec2;
+  /** Palm size in the image (wrist to middle knuckle), in image-height units. */
+  readonly palmScale: number;
   /**
    * The tracker's confidence for this hand, in [0, 1]. MediaPipe's Tasks API reports no
    * per-hand presence score, so the handedness score is used as a proxy (see the docs).
@@ -64,6 +72,8 @@ export function gestureFeatures(
     indexReach,
     thumbUpAngle,
     palmFacing: analysis.palmFacing,
+    palm: { x: analysis.palmCenter.x * aspect, y: analysis.palmCenter.y },
+    palmScale: imageHeight > 0 ? analysis.imagePalmSize / imageHeight : 0,
     confidence: observation.handednessScore,
   };
 }

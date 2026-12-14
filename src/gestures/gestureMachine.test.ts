@@ -333,3 +333,75 @@ describe('GestureMachine', () => {
     expect(events(updates)[0]!.time).toBe(400);
   });
 });
+
+describe('GestureMachine: bindings', () => {
+  it('acts only on bound gestures, with each action’s own hold', () => {
+    const machine = new GestureMachine(DEFAULT_MACHINE_CONFIG, { 'thumbs-up': 'confirm' });
+    const updates = run(machine, [
+      ['point', 200],
+      ['pinch', 300],
+      ['point', 200],
+      ['thumbs-up', 600],
+    ]);
+    const [begin] = events(updates);
+    expect(events(updates)).toHaveLength(1);
+    expect(begin).toMatchObject({ type: 'begin', action: 'confirm' });
+    // The answer hold, timed from the thumbs-up step at 700 ms.
+    expect(begin!.time - 700).toBeGreaterThanOrEqual(DEFAULT_TIMING.answerHoldMs);
+    expect(updates.find((update) => update.hold !== null)!.hold!.action).toBe('confirm');
+    expect(updates.at(-1)!.state).toBe('confirming');
+  });
+
+  it('opens the menu only for an open palm held still', () => {
+    const machine = new GestureMachine(DEFAULT_MACHINE_CONFIG, { 'open-palm': 'menu' });
+    const begins = events(run(machine, [['open-palm', 1000]]));
+    expect(begins).toHaveLength(1);
+    expect(begins[0]!.time).toBeGreaterThanOrEqual(DEFAULT_TIMING.menuHoldMs);
+  });
+
+  it('back-dates a menu selection to the start of the pinch, like a stroke', () => {
+    const machine = new GestureMachine(DEFAULT_MACHINE_CONFIG, { pinch: 'select' });
+    const [begin] = events(
+      run(machine, [
+        ['point', 300],
+        ['pinch', 200],
+      ]),
+    );
+    expect(begin).toMatchObject({ type: 'begin', action: 'select' });
+    expect(begin?.type === 'begin' && begin.since).toBeCloseTo(300, 6);
+  });
+
+  it('restarts a hold when the gesture’s meaning changes mid-hold', () => {
+    const machine = new GestureMachine(DEFAULT_MACHINE_CONFIG, { 'open-palm': 'menu' });
+    run(machine, [['open-palm', 500]]);
+    machine.setBindings({});
+    run(machine, [['open-palm', 100]], 500);
+    machine.setBindings({ 'open-palm': 'menu' });
+    // 600 ms of palm in total, but the hold restarted at 600 ms: no menu yet at 1200 ms.
+    expect(events(run(machine, [['open-palm', 600]], 600))).toEqual([]);
+    expect(events(run(machine, [['open-palm', 200]], 1200))).toHaveLength(1);
+  });
+
+  it('drops an abandoned action silently and needs the gesture released before it acts again', () => {
+    const machine = new GestureMachine();
+    run(machine, [
+      ['point', 200],
+      ['pinch', 300],
+    ]);
+    expect(machine.action).toBe('draw');
+    machine.abandon();
+    expect(machine.action).toBeNull();
+    const held = run(machine, [['pinch', 400]], 500);
+    expect(events(held)).toEqual([]);
+    expect(held.at(-1)!.blocked).toBe('rearm');
+    const again = run(
+      machine,
+      [
+        ['point', 100],
+        ['pinch', 200],
+      ],
+      900,
+    );
+    expect(events(again)).toMatchObject([{ type: 'begin', action: 'draw' }]);
+  });
+});

@@ -1,0 +1,79 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DrawingEngine } from '../engine/drawingEngine';
+import { BRUSH_PRESETS } from '../engine/brushes';
+import { CLEAR_MENU_ITEM } from '../input/handInput';
+import { resetEditorStore, useEditorStore } from '../state/editorStore';
+import { DEFAULT_PALETTE } from '../state/palette';
+import { resetViewStore, viewStore } from '../state/viewStore';
+import { PEN_STYLE, point, sequentialIds } from '../test/fixtures';
+import { createHandMenu, sizeSteps } from './handMenu';
+
+function engineWithStroke() {
+  const engine = new DrawingEngine({ createId: sequentialIds() });
+  engine.beginStroke(PEN_STYLE, point(0, 0), 1000);
+  engine.addPoint(point(40, 10, 16));
+  engine.endStroke();
+  return engine;
+}
+
+describe('hand menu', () => {
+  beforeEach(() => {
+    resetEditorStore();
+    resetViewStore();
+    viewStore.getState().setViewport({ width: 800, height: 600 });
+  });
+
+  it('offers what is needed to draw without a mouse', () => {
+    const menu = createHandMenu(new DrawingEngine({ createId: sequentialIds() }));
+    expect(menu.root().map((item) => item.label)).toEqual([
+      'Pen',
+      'Colour',
+      'Redo',
+      'Size',
+      'Canvas',
+      'Tools',
+      'Undo',
+      'Eraser',
+    ]);
+    const undo = menu.root().find((item) => item.id === 'undo')!;
+    expect(undo.disabled).toBe(true);
+  });
+
+  it('switches tools, sizes and colours', () => {
+    const menu = createHandMenu(new DrawingEngine({ createId: sequentialIds() }));
+    menu.activate('tool.eraser');
+    expect(useEditorStore.getState().tool).toBe('eraser');
+    const sizes = menu.root().find((item) => item.id === 'size')!.children!();
+    expect(sizes.map((item) => Number(item.id.slice(5)))).toEqual(sizeSteps('eraser'));
+    menu.activate(sizes[2]!.id);
+    expect(useEditorStore.getState().toolSettings.eraser.size).toBe(sizeSteps('eraser')[2]);
+    // Choosing a colour with the eraser means drawing with it.
+    const coral = DEFAULT_PALETTE[4]!;
+    menu.activate(`color.${coral.hex}`);
+    expect(useEditorStore.getState()).toMatchObject({ tool: 'pen', color: coral.hex });
+  });
+
+  it('spreads size presets logarithmically over the tool range', () => {
+    const steps = sizeSteps('pen');
+    expect(steps[0]).toBe(BRUSH_PRESETS.pen.minSize);
+    expect(steps.at(-1)).toBe(BRUSH_PRESETS.pen.maxSize);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(sizeSteps('hand')).toEqual([]);
+  });
+
+  it('undoes, redoes and controls the view', () => {
+    const engine = engineWithStroke();
+    const menu = createHandMenu(engine);
+    menu.activate('undo');
+    expect(engine.document.strokes).toHaveLength(0);
+    expect(menu.root().find((item) => item.id === 'redo')!.disabled).toBe(false);
+    menu.activate('redo');
+    expect(engine.document.strokes).toHaveLength(1);
+    menu.activate('view.zoom-in');
+    expect(viewStore.getState().transform.scale).toBeCloseTo(Math.SQRT2, 9);
+    menu.activate('view.reset');
+    expect(viewStore.getState().transform.scale).toBe(1);
+    const canvas = menu.root().find((item) => item.id === 'canvas')!.children!();
+    expect(canvas.find((item) => item.id === CLEAR_MENU_ITEM)!.disabled).toBe(false);
+  });
+});

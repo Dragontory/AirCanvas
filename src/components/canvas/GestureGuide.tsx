@@ -18,7 +18,34 @@ const ENTRIES: readonly GuideEntry[] = [
   },
   { gesture: 'Two fingers', how: 'Index and middle up, hold', action: 'Erase' },
   { gesture: 'Fist', how: 'Close your hand, hold', action: 'Grab and pan the canvas' },
+  {
+    gesture: 'Open palm',
+    how: 'Hold still',
+    action: 'Open the menu: point at an item and pinch',
+  },
 ];
+
+const TWO_HAND_ENTRIES: readonly GuideEntry[] = [
+  { gesture: 'Pinch both', how: 'Move, spread, twist', action: 'Pan, zoom and rotate' },
+  { gesture: 'Other hand', how: 'Pinch, move up or down', action: 'Brush size' },
+  { gesture: 'Both palms', how: 'Hold, then thumbs up', action: 'Clear the canvas' },
+];
+
+function GuideList({ entries }: { readonly entries: readonly GuideEntry[] }) {
+  return (
+    <dl className="flex flex-col gap-1.5">
+      {entries.map((entry) => (
+        <div key={entry.gesture} className="grid grid-cols-[84px_1fr] gap-x-2">
+          <dt className="font-medium text-ink">{entry.gesture}</dt>
+          <dd className="text-ink-2">
+            {entry.action}
+            <span className="block text-[10px] text-ink-3">{entry.how}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 /**
  * A compact, non-modal reference card for the gestures. It floats over the canvas instead of
@@ -53,20 +80,14 @@ export function GestureGuide() {
           Hand control is off. Turn it on in the Gestures section of Hand tracking.
         </p>
       )}
-      <dl className="flex flex-col gap-1.5">
-        {ENTRIES.map((entry) => (
-          <div key={entry.gesture} className="grid grid-cols-[84px_1fr] gap-x-2">
-            <dt className="font-medium text-ink">{entry.gesture}</dt>
-            <dd className="text-ink-2">
-              {entry.action}
-              <span className="block text-[10px] text-ink-3">{entry.how}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <GuideList entries={ENTRIES} />
+      <h3 className="mt-2.5 mb-1.5 border-t border-line pt-2 text-[10px] font-semibold tracking-wide text-ink-3 uppercase">
+        Two hands
+      </h3>
+      <GuideList entries={TWO_HAND_ENTRIES} />
       <p className="mt-2 border-t border-line pt-2 text-[10px] leading-snug text-ink-3">
         Losing the hand for more than half a second ends the stroke: open your fingers, then pinch
-        again. Open palm and thumbs up are recognised but have no action yet.
+        again. In the menu, the centre goes back or closes it.
       </p>
       <p className="mt-1.5 text-[10px] text-ink-3">
         <Kbd>G</Kbd> shows or hides this guide.
