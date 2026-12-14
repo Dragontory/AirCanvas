@@ -16,19 +16,24 @@ Code: `src/project/`.
 - **Readable and editable** JSON that can still be diffed and repaired by hand.
 - **Forward-compatible**: versioned, with a migration path, and tolerant of unknown properties.
 
-## 2. File structure (format version 1)
+## 2. File structure (format version 2)
 
 Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
 
 ```json
 {
   "format": "aircanvas/project",
-  "version": 1,
+  "version": 2,
   "generator": "AirCanvas",
   "name": "Harbour study",
   "createdAt": "2026-12-14T09:58:01.112Z",
   "modifiedAt": "2026-12-14T10:02:47.530Z",
-  "canvas": { "background": "dark", "customBackground": "#24304a", "grid": "dots" },
+  "canvas": {
+    "background": "dark",
+    "customBackground": "#24304a",
+    "grid": "dots",
+    "mode": "canvas"
+  },
   "view": { "scale": 1, "rotation": 0, "tx": 0, "ty": 0 },
   "activeLayerId": "layer-4f0c…",
   "layers": [
@@ -62,6 +67,24 @@ Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
         "rotation": 0
       },
       "duration": 412
+    },
+    {
+      "id": "e51…",
+      "layerId": "layer-4f0c…",
+      "brush": "pen",
+      "color": "#5aa9f5",
+      "width": 4,
+      "opacity": 1,
+      "startedAt": 1765706290511,
+      "shape": {
+        "kind": "polygon",
+        "points": [
+          { "x": 300, "y": 80 },
+          { "x": 380, "y": 210 },
+          { "x": 220, "y": 210 }
+        ]
+      },
+      "duration": 930
     }
   ]
 }
@@ -72,19 +95,19 @@ every sample number on its own line, multiplying the size and making the file un
 
 ### Fields
 
-| Field           | Type / values                                                                                       | Required | Default               |
-| --------------- | --------------------------------------------------------------------------------------------------- | -------- | --------------------- |
-| `format`        | `"aircanvas/project"`                                                                               | yes      | —                     |
-| `version`       | positive integer; this build reads ≤ 1                                                              | yes      | —                     |
-| `generator`     | string (informational)                                                                              | no       | —                     |
-| `name`          | string; whitespace collapsed, ≤ 80 characters                                                       | no       | `"Untitled drawing"`  |
-| `createdAt`     | ISO 8601 date                                                                                       | no       | time of import        |
-| `modifiedAt`    | ISO 8601 date                                                                                       | no       | `createdAt`           |
-| `canvas`        | `background` ∈ dark, light, transparent, custom; `customBackground` hex; `grid` ∈ dots, lines, none | no       | dark, `#24304a`, dots |
-| `view`          | similarity `{ scale > 0, rotation (rad), tx, ty }`; scale clamped to the zoom range                 | no       | identity              |
-| `activeLayerId` | id of a layer                                                                                       | no       | top layer             |
-| `layers`        | 1–32 layers, bottom first                                                                           | yes      | —                     |
-| `strokes`       | ≤ 200,000 strokes in paint order                                                                    | yes      | —                     |
+| Field           | Type / values                                                                                                                                                              | Required | Default                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------- |
+| `format`        | `"aircanvas/project"`                                                                                                                                                      | yes      | —                             |
+| `version`       | positive integer; this build reads ≤ 2                                                                                                                                     | yes      | —                             |
+| `generator`     | string (informational)                                                                                                                                                     | no       | —                             |
+| `name`          | string; whitespace collapsed, ≤ 80 characters                                                                                                                              | no       | `"Untitled drawing"`          |
+| `createdAt`     | ISO 8601 date                                                                                                                                                              | no       | time of import                |
+| `modifiedAt`    | ISO 8601 date                                                                                                                                                              | no       | `createdAt`                   |
+| `canvas`        | `background` ∈ dark, light, transparent, custom; `customBackground` hex; `grid` ∈ dots, lines, none; `mode` ∈ canvas, ar                                                   | no       | dark, `#24304a`, dots, canvas |
+| `view`          | similarity `{ scale > 0, rotation (rad), tx, ty }`; scale clamped to the zoom range. Always the Canvas-mode view, also for drawings saved in AR mode (whose view is fixed) | no       | identity                      |
+| `activeLayerId` | id of a layer                                                                                                                                                              | no       | top layer                     |
+| `layers`        | 1–32 layers, bottom first                                                                                                                                                  | yes      | —                             |
+| `strokes`       | ≤ 200,000 strokes in paint order                                                                                                                                           | yes      | —                             |
 
 **Layer**: `id` (non-empty, unique), `name` (string; empty becomes "Layer N"), `visible` and
 `locked` (booleans), `opacity` ∈ [0, 1].
@@ -95,8 +118,10 @@ milliseconds), and either:
 
 - `points`: freehand samples as a flat list `[x, y, t, pressure, x, y, t, pressure, …]` — world
   units, milliseconds since `startedAt`, pressure ∈ [0, 1] — at least one sample; or
-- `shape` + `duration`: a line `{kind, start, end}`, or a rectangle/ellipse
-  `{kind, center, halfWidth, halfHeight, rotation}`, and the milliseconds the drag took.
+- `shape` + `duration`: a line `{kind, start, end}`, a rectangle/ellipse
+  `{kind, center, halfWidth, halfHeight, rotation}`, or (version 2) a polygon `{kind, points}`
+  with 3–64 vertices (recognised triangles and polygons), and the milliseconds the drag took
+  (for a converted stroke: the duration of the freehand stroke it replaced).
 
 Strokes of all layers share one list, which is also the order in which they were made; within a
 layer it is the paint order (an eraser only affects strokes before it in its own layer).
@@ -129,7 +154,7 @@ strokes[0].brush: unsupported brush "spray" (expected pen, pencil, marker, highl
 - Clear messages for common mistakes: a file that is not JSON (with the parser's position), JSON
   that is not a project (its `format` is quoted), a hand-tracking recording opened by mistake
   ("Open it from Hand tracking → Playback"), and a file from a **newer** version ("saved by a newer
-  version of AirCanvas (format version 2). This version can open format 1 and older").
+  version of AirCanvas (format version 3). This version can open format 2 and older").
 - **Limits** keep a hostile or damaged file from exhausting memory: 200 MB per file, 200,000
   strokes, 10,000,000 samples, 32 layers.
 - **Unknown properties are ignored**, so a file from a newer version that only adds optional data
@@ -140,9 +165,16 @@ strokes[0].brush: unsupported brush "spray" (expected pen, pencil, marker, highl
 
 `version` is an integer that increases whenever the format changes incompatibly. Reading a file
 runs `migrateProject`, which applies the migrations in `PROJECT_MIGRATIONS` one version at a time
-(`n → n + 1`) until the data is current, then validates the result. Version 1 is the first published
-format, so the table is empty today; the pipeline itself is tested with injected migrations
-(sequence, no-op for current data, missing step). Rules for future changes:
+(`n → n + 1`) until the data is current, then validates the result. The pipeline itself is also
+tested with injected migrations (sequence, no-op for current data, missing step).
+
+| Version | Changes                                                          | Migration from the previous version                                                        |
+| ------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 1       | First published format (iteration 7)                             | —                                                                                          |
+| 2       | `polygon` shapes; `canvas.mode` (`canvas` or `ar`) (iteration 8) | none needed: version 1 files are valid version 2 files; a missing `mode` reads as `canvas` |
+
+A version 1 build refuses version 2 files with the "newer version" message rather than dropping
+polygon strokes. Saving always writes the current version. Rules for future changes:
 
 1. Bump `PROJECT_VERSION` and add the migration from the previous version.
 2. Keep every old migration: a v1 file must open in any later version.
@@ -188,6 +220,9 @@ Listing recent drawings reads only `summaries`. The id of the drawing to reopen 
 
 - The undo history (it belongs to the editing session; opening a drawing starts a fresh history).
 - Tool settings and colours (preferences, not artwork).
+- Smart shapes settings, AR video opacity and the skeleton switch (session settings).
+- A frozen AR camera image (privacy: camera images are never stored; see
+  [ar-mode.md](ar-mode.md#4-freeze-and-resume)).
 
 ### Limitations
 
@@ -209,6 +244,10 @@ ink plus a 24-unit margin.
 | SVG vector        | Resolution-independent paths, one group per layer (also an Inkscape layer)                   |
 | AirCanvas project | The project file of section 2                                                                |
 
+In AR mode the image formats change: **Camera and drawing** (composite PNG), **Drawing only**
+(transparent PNG) and SVG all cover the AR frame (the camera image's area) instead of the ink's
+bounds. See [ar-mode.md](ar-mode.md#6-export).
+
 **Raster size limits.** Browsers refuse or silently blank very large canvases, so the scale is
 reduced if the image would exceed 8,192 px on a side or 40 megapixels; the dialog shows the final
 size and says when it was reduced.
@@ -216,8 +255,8 @@ size and says when it was reduced.
 **SVG details.**
 
 - Freehand strokes are traced by the same code that draws them on the canvas (midpoint quadratic
-  Béziers), through an SVG path sink; rectangles are exact polygons with mitred corners; ellipses
-  are two elliptical arcs; taps are dots of the brush's cap shape.
+  Béziers), through an SVG path sink; rectangles and polygons are exact closed paths with mitred
+  corners; ellipses are two elliptical arcs; taps are dots of the brush's cap shape.
 - Each layer group has the layer's opacity and `isolation: isolate`, so blending and erasing stay
   within the layer as on the canvas.
 - **Erasers become luminance masks.** On the canvas an eraser (`destination-out` with opacity _a_)
@@ -232,14 +271,14 @@ size and says when it was reduced.
 
 ## 8. Tests
 
-| Area                 | File                                                                 | What is covered                                                                                                           |
-| -------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Format               | `src/project/projectFormat.test.ts`                                  | round trips, idempotent rounding, shapes, 5,000-stroke history, defaults, invalid files, migrations, file names           |
-| Storage and autosave | `src/project/projectManager.test.ts`                                 | debounce and maximum wait, in-flight edits, failures and retry, recovery, damaged records, new/open/delete, import/export |
-| Export               | `src/project/export.test.ts`                                         | bounds, raster limits, background, SVG structure, Béziers, arcs, masks, escaping                                          |
-| Layers in the engine | `src/engine/drawingEngine.layers.test.ts`, `document.layers.test.ts` | commands, undo, locking, hiding, clearing, loading                                                                        |
-| Layer rendering      | `src/render/canvasRenderer.layers.test.ts`                           | cache groups, incremental drawing, opacity without rebuilds, isolation                                                    |
-| UI                   | `src/app/App.projects.test.tsx`                                      | Layers panel, locked-layer notice, autosave status, reload recovery, Drawings dialog, rejected import, Export dialog      |
+| Area                 | File                                                                 | What is covered                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Format               | `src/project/projectFormat.test.ts`                                  | round trips (incl. polygons and AR mode), idempotent rounding, shapes, 5,000-stroke history, defaults, invalid files and modes, version 1 files, migrations, file names |
+| Storage and autosave | `src/project/projectManager.test.ts`                                 | debounce and maximum wait, in-flight edits, failures and retry, recovery, damaged records, new/open/delete, import/export                                               |
+| Export               | `src/project/export.test.ts`                                         | bounds, raster limits, background, SVG structure, Béziers, arcs, masks, escaping                                                                                        |
+| Layers in the engine | `src/engine/drawingEngine.layers.test.ts`, `document.layers.test.ts` | commands, undo, locking, hiding, clearing, loading                                                                                                                      |
+| Layer rendering      | `src/render/canvasRenderer.layers.test.ts`                           | cache groups, incremental drawing, opacity without rebuilds, isolation                                                                                                  |
+| UI                   | `src/app/App.projects.test.tsx`                                      | Layers panel, locked-layer notice, autosave status, reload recovery, Drawings dialog, rejected import, Export dialog                                                    |
 
 The `IndexedDbProjectStorage` adapter has no unit test: jsdom has no IndexedDB, and adding the
 `fake-indexeddb` dev dependency was not approved in this session. It is exercised with real

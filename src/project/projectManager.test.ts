@@ -163,6 +163,33 @@ describe('ProjectManager', () => {
   });
 
   describe('recovery after a reload', () => {
+    it('saves the drawing mode, and the canvas view rather than the fixed AR view', async () => {
+      const first = setup();
+      await started(first.manager);
+      draw(first.engine);
+      viewStore.getState().setTransform({ scale: 3, rotation: 0.2, tx: 7, ty: 8 });
+      useEditorStore.getState().setMode('ar');
+      viewStore.getState().lockView({ scale: 0.6, rotation: 0, tx: 400, ty: 300 });
+      // Refitting the AR view is not a change to the drawing.
+      viewStore.getState().lockView({ scale: 0.5, rotation: 0, tx: 400, ty: 300 });
+      await first.manager.flush();
+      const saved = first.manager.currentProject();
+      expect(saved.canvas.mode).toBe('ar');
+      expect(saved.view).toEqual({ scale: 3, rotation: 0.2, tx: 7, ty: 8 });
+
+      resetEditorStore();
+      resetViewStore();
+      const second = setup(first.storage);
+      await started(second.manager);
+      expect(useEditorStore.getState().mode).toBe('ar');
+      expect(second.manager.currentProject().view).toEqual({
+        scale: 3,
+        rotation: 0.2,
+        tx: 7,
+        ty: 8,
+      });
+    });
+
     it('reopens the last drawing with its layers, settings and view', async () => {
       const first = setup();
       await started(first.manager);

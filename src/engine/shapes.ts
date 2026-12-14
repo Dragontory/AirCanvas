@@ -59,6 +59,12 @@ export function shapeFromDrag(
 
 /** Maps a shape through a similarity transform (e.g. screen → world). */
 export function transformShape(shape: ShapeDescriptor, transform: Similarity): ShapeDescriptor {
+  if (shape.kind === 'polygon') {
+    return {
+      kind: 'polygon',
+      points: shape.points.map((point) => applySimilarity(transform, point)),
+    };
+  }
   if (shape.kind === 'line') {
     return {
       kind: 'line',
@@ -85,6 +91,14 @@ export function isClosedShape(kind: ShapeKind): boolean {
 
 /** True when the shape has no visible extent (smaller than `minSize` in every direction). */
 export function isDegenerateShape(shape: ShapeDescriptor, minSize = 1e-6): boolean {
+  if (shape.kind === 'polygon') {
+    const xs = shape.points.map((point) => point.x);
+    const ys = shape.points.map((point) => point.y);
+    return (
+      shape.points.length < 3 ||
+      Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < minSize
+    );
+  }
   if (shape.kind === 'line') {
     return distance(shape.start, shape.end) < minSize;
   }
@@ -118,6 +132,9 @@ export const ELLIPSE_SAMPLES = 64;
  * Ellipse points are x = cx + a·cos φ·cos θ − b·sin φ·sin θ, y = cy + a·cos φ·sin θ + b·sin φ·cos θ.
  */
 export function shapeOutline(shape: ShapeDescriptor): Vec2[] {
+  if (shape.kind === 'polygon') {
+    return [...shape.points];
+  }
   if (shape.kind === 'line') {
     return [shape.start, shape.end];
   }

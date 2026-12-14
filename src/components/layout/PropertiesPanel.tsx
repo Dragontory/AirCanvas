@@ -1,7 +1,9 @@
+import { ArSection } from '../inspector/ArSection';
 import { CanvasSection } from '../inspector/CanvasSection';
 import { ColorSection } from '../inspector/ColorSection';
 import { NavigationSection } from '../inspector/NavigationSection';
 import { SelectionSection } from '../inspector/SelectionSection';
+import { SmartShapesSection } from '../inspector/SmartShapesSection';
 import { ToolSection } from '../inspector/ToolSection';
 import { useEditorStore } from '../../state/editorStore';
 import { isStyledTool, toolUsesColor } from '../../state/tools';
@@ -9,13 +11,16 @@ import { isStyledTool, toolUsesColor } from '../../state/tools';
 /** The side panel's "Properties" tab: settings for the active tool and the canvas. */
 export function PropertiesPanel() {
   const tool = useEditorStore((state) => state.tool);
+  const ar = useEditorStore((state) => state.mode === 'ar');
   return (
     <>
       {isStyledTool(tool) && <ToolSection tool={tool} />}
       {tool === 'select' && <SelectionSection />}
-      {tool === 'hand' && <NavigationSection />}
+      {tool === 'hand' && !ar && <NavigationSection />}
       {toolUsesColor(tool) && <ColorSection />}
-      <CanvasSection />
+      {ar && <ArSection />}
+      <SmartShapesSection />
+      {!ar && <CanvasSection />}
     </>
   );
 }

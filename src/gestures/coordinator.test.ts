@@ -270,6 +270,30 @@ describe('ControlCoordinator: menu, clear and prompts', () => {
     expect(summary(run(other, [{ right: 'fist', ms: 600 }], 200))).toEqual(['trigger cancel']);
   });
 
+  it('accepts with a held thumbs up in normal mode only while acceptance is enabled', () => {
+    const idle = new ControlCoordinator();
+    run(idle, [{ right: 'point', ms: 200 }]);
+    expect(summary(run(idle, [{ right: 'thumbs-up', ms: 600 }], 200))).toEqual([]);
+
+    const accepting = new ControlCoordinator();
+    accepting.setAcceptGesture(true);
+    run(accepting, [{ right: 'point', ms: 200 }]);
+    const updates = run(accepting, [{ right: 'thumbs-up', ms: 600 }], 200);
+    expect(summary(updates)).toEqual(['trigger confirm']);
+    expect(updates.find((update) => update.hold !== null)!.hold!.kind).toBe('confirm');
+
+    // Drawing still works while a suggestion is on offer.
+    const drawing = run(
+      accepting,
+      [
+        { right: 'point', ms: 200 },
+        { right: 'pinch', ms: 300 },
+      ],
+      800,
+    );
+    expect(summary(drawing)).toContain('begin draw');
+  });
+
   it('ends a running action when the mode changes', () => {
     const coordinator = new ControlCoordinator();
     run(coordinator, [

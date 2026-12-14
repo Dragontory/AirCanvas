@@ -19,6 +19,8 @@ export type ShortcutAction =
   | { readonly type: 'toggle-inspector' }
   | { readonly type: 'show-shortcuts' }
   | { readonly type: 'toggle-camera' }
+  | { readonly type: 'toggle-ar' }
+  | { readonly type: 'toggle-ar-freeze' }
   | { readonly type: 'toggle-gesture-guide' }
   | { readonly type: 'save' }
   | { readonly type: 'show-projects' }
@@ -286,6 +288,20 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     action: { type: 'toggle-camera' },
     chords: [{ key: 'c' }],
     description: 'Start or stop the camera',
+    group: 'Camera',
+  },
+  {
+    id: 'toggle-ar',
+    action: { type: 'toggle-ar' },
+    chords: [{ key: 'a' }],
+    description: 'Switch between Canvas and AR mode',
+    group: 'Camera',
+  },
+  {
+    id: 'toggle-ar-freeze',
+    action: { type: 'toggle-ar-freeze' },
+    chords: [{ key: 'f', shift: true }],
+    description: 'Freeze or resume the camera image (AR mode)',
     group: 'Camera',
   },
   {

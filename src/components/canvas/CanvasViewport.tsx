@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngine, useEngineSnapshot } from '../../app/engineContext';
+import { switchDrawingMode } from '../../app/drawingModeActions';
 import { createHandMenu } from '../../app/handMenu';
 import { isApplePlatform } from '../../app/platform';
 import { useTrackingSession, useTrackingState } from '../../app/trackingContext';
@@ -7,6 +8,7 @@ import { attachCanvasInput, type PointerHover } from '../../input/canvasInput';
 import type { HoldKind } from '../../gestures/coordinator';
 import { HandInputController, type HandPrompt } from '../../input/handInput';
 import type { MenuState } from '../../input/radialMenu';
+import { ShapeSuggestions, type ShapeSuggestion } from '../../recognition/shapeSuggestions';
 import { InputLock } from '../../input/inputLock';
 import type { ToolSessionContext, ViewController } from '../../input/toolSessions';
 import { CanvasRenderer, type ViewSource } from '../../render/canvasRenderer';
@@ -23,11 +25,17 @@ import { pointerReadout } from '../../state/pointerReadout';
 import { isBrushTool, isStyledTool, toolUsesColor, type ToolId } from '../../state/tools';
 import { createLiveValue, type LiveValue } from '../../state/liveValue';
 import { useViewStore, viewStore } from '../../state/viewStore';
+import { isKeyForFocusedControl } from '../../hooks/useKeyboardShortcuts';
 import { useLiveValue } from '../../hooks/useLiveValue';
 import { cx } from '../../utils/cx';
+import { arScreenRect } from '../../ar/arFrame';
+import { ArBackdrop } from '../ar/ArBackdrop';
+import { ArStatus } from '../ar/ArStatus';
+import { previewAspect } from '../tracking/previewGeometry';
 import { LayerBlockNotice } from './LayerBlockNotice';
 import { HandPromptCard } from './HandPromptCard';
 import { RadialMenu } from './RadialMenu';
+import { ShapeSuggestionChip } from './ShapeSuggestionChip';
 
 const apple = isApplePlatform();
 
@@ -78,6 +86,8 @@ interface HandUi {
   readonly prompt: LiveValue<HandPrompt | null>;
   /** A confirm/cancel hold while the prompt is open (quantised, so it renders sparingly). */
   readonly hold: LiveValue<Hold>;
+  /** A recognised shape on offer for the stroke just drawn. */
+  readonly suggestion: LiveValue<ShapeSuggestion | null>;
 }
 
 function createHandUi(): HandUi {
@@ -85,7 +95,13 @@ function createHandUi(): HandUi {
     menu: createLiveValue<MenuState | null>(null),
     prompt: createLiveValue<HandPrompt | null>(null),
     hold: createLiveValue<Hold>(null),
+    suggestion: createLiveValue<ShapeSuggestion | null>(null),
   };
+}
+
+/** Whether Enter should go to a dialog or the focused control rather than the canvas. */
+function isKeyForControl(event: KeyboardEvent): boolean {
+  return useEditorStore.getState().openDialog !== null || isKeyForFocusedControl(event.target);
 }
 
 function brushSizeNow(): number | null {
@@ -105,13 +121,16 @@ export function CanvasViewport() {
     isBrushTool(state.tool) ? state.toolSettings[state.tool].size : 0,
   );
   const transparent = useEditorStore((state) => state.backgroundPreset === 'transparent');
+  const ar = useEditorStore((state) => state.mode === 'ar');
   const scale = useViewStore((state) => state.transform.scale);
   const [supported] = useState(isCanvas2DSupported);
   const [handUi] = useState(createHandUi);
   const handsRef = useRef<HandInputController | null>(null);
+  const suggestionsRef = useRef<ShapeSuggestions | null>(null);
   const menu = useLiveValue(handUi.menu);
   const prompt = useLiveValue(handUi.prompt);
   const promptHold = useLiveValue(handUi.hold);
+  const suggestion = useLiveValue(handUi.suggestion);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -143,6 +162,34 @@ export function CanvasViewport() {
         viewStore.getState().rotateBy(delta, anchor);
       },
     };
+    const suggestions = new ShapeSuggestions({
+      engine,
+      getSettings: () => {
+        const { smartShapes, shapeSensitivity } = useEditorStore.getState();
+        return { enabled: smartShapes, sensitivity: shapeSensitivity };
+      },
+      getView: () => viewStore.getState().transform,
+    });
+    suggestionsRef.current = suggestions;
+    const detachSuggestions = suggestions.attach();
+    const stopSmartShapes = useEditorStore.subscribe((state, previous) => {
+      if (state.smartShapes !== previous.smartShapes && !state.smartShapes) {
+        suggestions.dismiss();
+      }
+    });
+    const stopSuggestion = suggestions.current.subscribe((value) => {
+      handUi.suggestion.set(value);
+      tracking.setAcceptGesture(value !== null);
+      renderer.setShapePreview(
+        value === null
+          ? null
+          : {
+              shape: value.recognition.shape,
+              color: value.stroke.color,
+              width: value.stroke.width,
+            },
+      );
+    });
     const sessionContext: ToolSessionContext = {
       engine,
       view,
@@ -150,6 +197,7 @@ export function CanvasViewport() {
         if (stroke.brush !== 'eraser') {
           useEditorStore.getState().recordColorUse(stroke.color);
         }
+        suggestions.offer(stroke);
       },
       onMarqueeChange: (rect) => {
         renderer.setMarquee(rect);
@@ -165,19 +213,29 @@ export function CanvasViewport() {
       getEraserMode: () => useEditorStore.getState().eraserMode,
       getViewport: () => viewStore.getState().viewport,
       setView: (transform) => {
-        viewStore.getState().setTransform(transform);
+        // AR mode fixes the view: two-handed pan and zoom do nothing there.
+        if (viewStore.getState().lock === null) {
+          viewStore.getState().setTransform(transform);
+        }
       },
       getBrushSize: brushSizeNow,
       setBrushSize: (size) => {
         useEditorStore.getState().setToolSize(size);
       },
-      menu: createHandMenu(engine),
+      menu: createHandMenu(engine, {
+        switchMode: (mode) => {
+          switchDrawingMode(mode, tracking);
+        },
+      }),
       canClear: () => engine.canClear(),
       clear: () => {
         engine.clear();
       },
       setMode: (mode) => {
         tracking.setControlMode(mode);
+      },
+      onAccept: () => {
+        suggestions.accept();
       },
       lock,
     });
@@ -200,15 +258,26 @@ export function CanvasViewport() {
         handUi.hold.set(next);
       }
     });
-    // Escape closes the menu or the prompt before it reaches the editor's shortcuts.
+    // Escape closes the menu, the prompt or a shape suggestion before it reaches the editor's
+    // shortcuts; Enter accepts the suggestion.
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') {
+      const modified = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+      if (event.key === 'Enter') {
+        if (modified || suggestions.current.get() === null || isKeyForControl(event)) {
+          return;
+        }
+        suggestions.accept();
+      } else if (event.key !== 'Escape') {
         return;
-      }
-      if (hands.menu.isOpen) {
+      } else if (hands.menu.isOpen) {
         hands.menu.close('cancelled');
       } else if (hands.prompt.get() !== null) {
         hands.cancelPrompt();
+      } else if (
+        suggestions.current.get() !== null &&
+        useEditorStore.getState().openDialog === null
+      ) {
+        suggestions.dismiss();
       } else {
         return;
       }
@@ -237,11 +306,15 @@ export function CanvasViewport() {
       }
     });
     const stopFrames = tracking.frame.subscribe((frame) => {
-      const { mirror, gestures } = tracking.store.getState().preferences;
+      const trackingState = tracking.store.getState();
+      const { mirror, gestures } = trackingState.preferences;
       hands.update(frame, {
         mirror,
         region: gestures.region,
         twoHandRotation: gestures.twoHandRotation,
+        ...(useEditorStore.getState().mode === 'ar'
+          ? { imageRect: arScreenRect(viewStore.getState().viewport, previewAspect(trackingState)) }
+          : {}),
       });
     });
 
@@ -278,6 +351,12 @@ export function CanvasViewport() {
       },
     });
     return () => {
+      stopSuggestion();
+      stopSmartShapes();
+      detachSuggestions();
+      suggestionsRef.current = null;
+      handUi.suggestion.set(null);
+      tracking.setAcceptGesture(false);
       stopFrames();
       window.removeEventListener('keydown', onKeyDown, { capture: true });
       hands.dispose();
@@ -315,15 +394,17 @@ export function CanvasViewport() {
       data-tool={tool}
       className={cx(
         'canvas-viewport relative isolate h-full w-full overflow-hidden',
-        transparent ? 'checkerboard' : 'bg-surface',
+        ar ? 'bg-black' : transparent ? 'checkerboard' : 'bg-surface',
       )}
     >
+      <ArBackdrop />
       <canvas
         ref={canvasRef}
         aria-label="Drawing canvas"
         className="absolute inset-0 block h-full w-full touch-none"
       />
       <LayerBlockNotice />
+      <ArStatus />
       {menu !== null && (
         <RadialMenu
           state={menu}
@@ -350,6 +431,18 @@ export function CanvasViewport() {
           }}
         />
       )}
+      {suggestion !== null && menu === null && prompt === null && (
+        <ShapeSuggestionChip
+          suggestion={suggestion}
+          handControl={handControl}
+          onAccept={() => {
+            suggestionsRef.current?.accept();
+          }}
+          onDismiss={() => {
+            suggestionsRef.current?.dismiss();
+          }}
+        />
+      )}
       <canvas
         ref={handCanvasRef}
         aria-hidden="true"
@@ -367,6 +460,7 @@ export function CanvasViewport() {
         />
       )}
       {strokeCount === 0 &&
+        !ar &&
         !isDrawing &&
         toolUsesColor(tool) &&
         menu === null &&

@@ -8,6 +8,7 @@ npm run test:watch    # watch mode
 npm run check         # typecheck + lint + format check + tests (the full local quality gate)
 npm run build         # typecheck + production build
 npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --check to verify)
+npm run bench:shapes  # regenerate docs/benchmarks/shape-recognition.md (-- --check to verify)
 ```
 
 ## Strategy
@@ -23,6 +24,7 @@ npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --che
 | Hand model     | Vitest + synthetic hands + **real MediaPipe output**  | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                                                                                |
 | Signal         | Vitest + seeded synthetic signals                     | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness                                                     |
 | Tracking       | Vitest + fake camera, fake worker, manual clock       | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                                                                                   |
+| Recognition    | Vitest + seeded synthetic strokes                     | Least-squares and moment fits, every shape kind over sizes, rotations and noise, irregular strokes never recognised, geometry accuracy, snapping, sensitivity nesting, suggestion lifecycle, benchmark freshness                                         |
 | Projects       | Vitest + `MemoryProjectStorage` + fake timers         | Format round trips and validation, migrations, autosave timing, recovery, storage failures, PNG/SVG export                                                                                                                                               |
 | UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, layers, drawings, export, camera preview, tracking panel, recording                                                                                             |
 | Static         | `tsc` (strict), ESLint (type-aware), Prettier         | Types, hooks rules, consistent style                                                                                                                                                                                                                     |
@@ -128,15 +130,16 @@ Automated tests run in **jsdom**, which has no rendering. They prove logic and d
 behaviour, not pixels. At the end of each iteration the app is also exercised in a real browser.
 This table records what was checked and how.
 
-| Iteration | Environment                                                                  | Verified                                                                                                                                                                                      |
-| --------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | Workspace renders; pen/marker/highlighter draw (pixel alpha sampled); eraser clears pixels and undo restores them; clear + undo; ink survives resize; 2× DPR backing store; no console errors |
-| 2         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | See the iteration 2 log below                                                                                                                                                                 |
-| 3         | Headless Chromium (Playwright 1.66), **fake camera** from still photos, WSL2 | See the iteration 3 log below. **No physical webcam was used.**                                                                                                                               |
-| 4         | Headless Chromium (Playwright 1.66), synthetic recording + fake camera, WSL2 | See the iteration 4 log below. **No physical webcam was used.**                                                                                                                               |
-| 5         | Headless Chromium (Playwright 1.66), synthetic gesture recording, WSL2       | See the iteration 5 log below. **No physical webcam was used.**                                                                                                                               |
-| 6         | Headless Chromium (Playwright 1.66), synthetic two-hand recording, WSL2      | See the iteration 6 log below. **No physical webcam was used.**                                                                                                                               |
-| 7         | Headless Chromium (Playwright 1.66), mouse input, real IndexedDB, WSL2       | See the iteration 7 log below. Hand input not involved.                                                                                                                                       |
+| Iteration | Environment                                                                                | Verified                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2                            | Workspace renders; pen/marker/highlighter draw (pixel alpha sampled); eraser clears pixels and undo restores them; clear + undo; ink survives resize; 2× DPR backing store; no console errors |
+| 2         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2                            | See the iteration 2 log below                                                                                                                                                                 |
+| 3         | Headless Chromium (Playwright 1.66), **fake camera** from still photos, WSL2               | See the iteration 3 log below. **No physical webcam was used.**                                                                                                                               |
+| 4         | Headless Chromium (Playwright 1.66), synthetic recording + fake camera, WSL2               | See the iteration 4 log below. **No physical webcam was used.**                                                                                                                               |
+| 5         | Headless Chromium (Playwright 1.66), synthetic gesture recording, WSL2                     | See the iteration 5 log below. **No physical webcam was used.**                                                                                                                               |
+| 6         | Headless Chromium (Playwright 1.66), synthetic two-hand recording, WSL2                    | See the iteration 6 log below. **No physical webcam was used.**                                                                                                                               |
+| 7         | Headless Chromium (Playwright 1.66), mouse input, real IndexedDB, WSL2                     | See the iteration 7 log below. Hand input not involved.                                                                                                                                       |
+| 8         | Headless Chromium (Playwright 1.66), mouse input + **fake camera** from still photos, WSL2 | See the iteration 8 log below. **No physical webcam was used.**                                                                                                                               |
 
 ### Iteration 2 log (pixels read back with `getImageData`)
 
@@ -510,6 +513,73 @@ headless Chromium.
 - Windows browsers: this run used Chromium on WSL2; CI runs the unit tests on Windows.
 - Choosing a layer from the gesture menu with a physical webcam (unit-tested; the menu itself
   was verified with synthetic playback in iteration 6).
+
+### Iteration 8 log
+
+**A. Automated tests (jsdom).** 783 tests pass (80 more than iteration 7):
+
+| File                                       | Tests | Covers                                                                                                                                                                                                                                                |
+| ------------------------------------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/recognition/fitting.test.ts`          |    13 | resampling, total-least-squares line, Kåsa circle, ellipse from area moments (direction-independent), polygon area and helpers, turning number                                                                                                        |
+| `src/recognition/shapeRecognition.test.ts` |    20 | the synthetic corpus (6 kinds × 3 sizes × 4 rotations × 3 noise levels × 3 seeds), irregular strokes, sensitivity nesting, geometry accuracy, snapping (also in a rotated view), overshoot and gaps, direction and speed independence, reject reasons |
+| `src/recognition/shapeSuggestions.test.ts` |    11 | offer and accept as one undoable step, every withdrawal trigger, on-screen size limit, rotated view, locked layer, `convertToShape` refusals                                                                                                          |
+| `src/recognition/benchmark.test.ts`        |     1 | `docs/benchmarks/shape-recognition.md` matches the generator                                                                                                                                                                                          |
+| `src/ar/arFrame.test.ts`, `arMode.test.ts` |    11 | frame and letterbox geometry, the locked view maps the frame onto the image, refits, restore, a drawing view set while locked, freeze store                                                                                                           |
+| `src/ar/arExport.test.ts`                  |     5 | composite size and draw order, opacity and mirroring, contain-fit of another aspect, no camera image, SVG cropped to the frame                                                                                                                        |
+| `src/app/App.shapes.test.tsx`              |     4 | off by default; suggestion chip, Enter, Convert, Escape, Keep, next stroke, switching off; undo label                                                                                                                                                 |
+| `src/app/App.ar.test.tsx`                  |     5 | mode selector starts the camera, backdrop, locked view and status bar, inspector, `A` key, camera-off card, opacity and skeleton, AR export formats                                                                                                   |
+| `src/project/projectFormat.test.ts` (+2)   |    24 | polygon round trip, AR mode, invalid polygons and modes, version 1 files                                                                                                                                                                              |
+| `src/project/projectManager.test.ts` (+1)  |    19 | mode saved and restored; the canvas view (not the fixed AR view) is saved                                                                                                                                                                             |
+| others (+11)                               |       | thumbs-up accept binding (coordinator, hand input), AR image mapping, AR hand-menu items, `A`/`Shift+F` shortcuts, polygon hit testing                                                                                                                |
+
+**B. Real application in headless Chromium (1440×860, `npm run dev`).** Mouse strokes were drawn
+with Playwright. For AR mode, Chromium's fake camera played MediaPipe's Apache-2.0 test photos
+(`right_hands.jpg`: two open hands; `pointing_up.jpg`: one pointing hand) as MJPEG through
+`getUserMedia`, so the real tracking pipeline ran on still images.
+
+1. **Smart shapes (Canvas mode).** With Suggest shapes on, deliberately wobbly mouse strokes
+   were offered as: circle (accepted with Enter: undo label "Undo convert to circle"),
+   rectangle (accepted with Convert), triangle (Enter), hexagon (kept with Escape: undo label
+   stayed "Undo draw stroke"), line (Enter). A partial arc and a sine wave got no suggestion. (A
+   scripted spiral started outside the canvas and was never drawn; spirals are covered by the
+   unit tests only.) A screenshot showed the converted shapes as exact outlines.
+2. **AR mode.** Clicking **AR** started the camera; the video (720×382 from the fake device)
+   showed contain-fitted at 1128×598 px, mirrored (`-scale-x-100`), and the status bar showed
+   "View fixed to the camera image". The hand cursor sat on the tracked fingertips of the photo.
+   Earlier Canvas-mode ink appeared over the image at the AR frame's scale.
+3. **Opacity and skeleton.** Video opacity 50% set the backdrop's opacity to 0.5; the skeleton
+   overlay lined up with both hands in the image (screenshot in the README).
+4. **Freeze.** `Shift+F` showed "Frozen" and a still of 720×382; `Shift+F` again returned to
+   "Live".
+5. **Exports in AR.** "Camera and drawing": 1280×679 PNG (the frame for the camera's aspect),
+   fully opaque, the mirrored still at 50% under the ink, matching the screen. "Drawing only":
+   1280×679, 860,018 transparent and 9,102 opaque pixels. SVG: `viewBox="-640 -339.56 1280
+679.11"`.
+6. **Smart shapes in AR mode** (`pointing_up` feed): a wobbly circle got the "Circle
+   recognised" chip; Enter converted it ("Undo convert to circle").
+7. **Back to Canvas** with `A`: the backdrop disappeared and the canvas view returned.
+8. **Production build** (`vite preview`, the new `vendor` chunk): AR mode and tracking ran
+   ("Tracking · 1 hand · 13 fps") with no errors.
+9. Console: MediaPipe's own WASM log lines (as in earlier iterations); no application errors. No
+   request left the origin.
+
+Not defects, but noted while testing: with the `right_hands` feed both open palms are "held",
+which correctly opened the hand clear-confirmation and therefore hid the shape chip (prompts
+take precedence). One scripted stroke started on the floating camera preview and drew nothing,
+as intended for a window above the canvas.
+
+The README screenshot (`docs/images/workspace-iteration-8.png`) is from this run. The hands are
+MediaPipe's test photo played as a fake camera, not a person in front of a webcam.
+
+**C. Not verified.**
+
+- **Physical webcam:** AR mode, freezing, the skeleton overlay and the thumbs-up accept were
+  never tried with a real camera or real hands (in particular the real latency between the
+  video and the hand cursor in AR).
+- **Real hand-drawn strokes:** the recogniser's thresholds are tuned on synthetic strokes; no
+  corpus of real mouse or hand-tracked drawings was recorded.
+- Windows browsers (this run used Chromium on WSL2; CI runs the unit tests on Windows).
+- Front cameras whose resolution changes after start (the frame refit is unit-tested only).
 
 ## Continuous integration
 

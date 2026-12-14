@@ -6,6 +6,8 @@ import { resetEditorStore, useEditorStore } from '../state/editorStore';
 import { DEFAULT_PALETTE } from '../state/palette';
 import { resetViewStore, viewStore } from '../state/viewStore';
 import { PEN_STYLE, point, sequentialIds } from '../test/fixtures';
+import { arStore, resetArStore } from '../ar/arStore';
+import type { DrawingMode } from '../state/drawingMode';
 import { createHandMenu, sizeSteps } from './handMenu';
 
 function engineWithStroke() {
@@ -105,5 +107,45 @@ describe('hand menu', () => {
       .root()
       .find((item) => item.id === 'canvas')!.children!();
     expect(canvas.find((item) => item.id === CLEAR_MENU_ITEM)!.disabled).toBe(true);
+  });
+
+  it('offers AR mode, and in AR freezes and resumes instead of zooming', () => {
+    resetArStore();
+    const engine = engineWithStroke();
+    const switched: DrawingMode[] = [];
+    const menu = createHandMenu(engine, {
+      switchMode: (mode) => {
+        switched.push(mode);
+        useEditorStore.getState().setMode(mode);
+      },
+    });
+    const canvasIds = () =>
+      menu.root().find((item) => item.id === 'canvas')!.children!().map((item) => item.id);
+    expect(canvasIds()).toContain('mode.ar');
+    menu.activate('mode.ar');
+    expect(switched).toEqual(['ar']);
+
+    expect(canvasIds()).toEqual(['ar.freeze', CLEAR_MENU_ITEM, 'mode.canvas', 'layers']);
+    const freeze = menu.root().find((item) => item.id === 'canvas')!.children!().find(
+      (item) => item.id === 'ar.freeze',
+    )!;
+    // No camera image in tests: nothing to freeze.
+    expect(freeze.disabled).toBe(true);
+
+    arStore.setState({ frozen: document.createElement('canvas') });
+    expect(canvasIds()[0]).toBe('ar.resume');
+    menu.activate('ar.resume');
+    expect(arStore.getState().frozen).toBeNull();
+
+    menu.activate('mode.canvas');
+    expect(switched).toEqual(['ar', 'canvas']);
+  });
+
+  it('leaves the mode switch out when the app gives no way to switch', () => {
+    const menu = createHandMenu(engineWithStroke());
+    const ids = menu.root().find((item) => item.id === 'canvas')!.children!().map(
+      (item) => item.id,
+    );
+    expect(ids.some((id) => id.startsWith('mode.'))).toBe(false);
   });
 });

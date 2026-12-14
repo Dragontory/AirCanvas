@@ -59,8 +59,20 @@ export function traceSmoothPath(sink: PathSink, points: readonly Vec2[]): void {
   sink.lineTo(last.x, last.y);
 }
 
-/** Traces a shape exactly (true ellipse arcs, sharp rectangle corners). */
+/** Traces a shape exactly (true ellipse arcs, sharp rectangle and polygon corners). */
 export function traceShape(sink: ShapePathSink, shape: ShapeDescriptor): void {
+  if (shape.kind === 'polygon') {
+    const [first, ...rest] = shape.points;
+    if (first === undefined) {
+      return;
+    }
+    sink.moveTo(first.x, first.y);
+    for (const vertex of rest) {
+      sink.lineTo(vertex.x, vertex.y);
+    }
+    sink.closePath();
+    return;
+  }
   if (shape.kind === 'line') {
     sink.moveTo(shape.start.x, shape.start.y);
     sink.lineTo(shape.end.x, shape.end.y);

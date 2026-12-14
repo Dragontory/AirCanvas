@@ -31,10 +31,23 @@ export interface BoxShape {
 }
 
 /**
- * Exact geometric description of a shape stroke. Kept alongside the sampled outline so shapes
- * render perfectly at any zoom and can later be exported as true SVG primitives.
+ * A closed polygon through its vertices (triangles and other polygons come from shape
+ * recognition; there is no polygon drawing tool).
  */
-export type ShapeDescriptor = LineShape | BoxShape;
+export interface PolygonShape {
+  readonly kind: 'polygon';
+  readonly points: readonly Vec2[];
+}
+
+/** Vertex limits of a polygon shape. */
+export const MIN_POLYGON_POINTS = 3;
+export const MAX_POLYGON_POINTS = 64;
+
+/**
+ * Exact geometric description of a shape stroke. Kept alongside the sampled outline so shapes
+ * render perfectly at any zoom and can be exported as true SVG primitives.
+ */
+export type ShapeDescriptor = LineShape | BoxShape | PolygonShape;
 
 /** A single input sample along a stroke, in world (canvas) coordinates. */
 export interface StrokePoint {

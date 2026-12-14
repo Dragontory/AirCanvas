@@ -113,7 +113,7 @@ The same idea applies to finger extension (the 0.45–0.55 dead band) and to tim
 machine; §8 describes how the coordinator combines them. What a gesture does is set by the
 machine's **bindings**, which the coordinator changes with the mode and the hand's role. The
 drawing hand's normal bindings are pinch → draw, two fingers → erase, fist → pan, open palm →
-menu.
+menu, and, only while a shape suggestion is on offer, thumbs up → accept (§8).
 
 States for one hand: `no-hand`, `hovering`, `drawing`, `erasing`, `panning`, `menu-open`,
 `selecting`, `confirming`, `tracking-lost`. Two-hand states (`transforming`, `adjusting`) come
@@ -220,6 +220,11 @@ For a point `p` in displayed coordinates and region `r`:
 `viewport = ((p.x − r.x) / r.width × W, (p.y − r.y) / r.height × H)`. Points outside the
 region map outside the viewport. The canvas cursor is then pinned to the edge and drawn dashed.
 
+**AR mode** replaces the region by the camera image's own rectangle on screen
+(`HandMapping.imageRect`, the contain-fitted video): `viewport = (R.x + p.x · R.width, R.y +
+p.y · R.height)`. The cursor then sits on the fingertip in the video, which is the point of AR
+mode; Reach and Centre on my hand have no effect there ([ar-mode.md](ar-mode.md#3-hands-in-ar-mode)).
+
 ### Removing the release hook
 
 Opening a pinch moves the fingertip. The last ~100 ms of a stroke would otherwise end in a
@@ -270,11 +275,16 @@ latched (§5).
 
 **Modes.** The app sets the mode from what is on screen:
 
-| Mode      | Drawing hand                                                    | Other hand                      |
-| --------- | --------------------------------------------------------------- | ------------------------------- |
-| `normal`  | pinch draw, two fingers erase, fist pan, open palm (still) menu | pinch → transform or brush size |
-| `menu`    | pinch chooses the highlighted item                              | nothing                         |
-| `confirm` | thumbs up confirms, fist cancels                                | nothing                         |
+| Mode      | Drawing hand                                                                                                                    | Other hand                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `normal`  | pinch draw, two fingers erase, fist pan, open palm (still) menu; thumbs up accepts a shape suggestion (only while one is shown) | pinch → transform or brush size |
+| `menu`    | pinch chooses the highlighted item                                                                                              | nothing                         |
+| `confirm` | thumbs up confirms, fist cancels                                                                                                | nothing                         |
+
+The thumbs-up accept is not a mode: `setAcceptGesture(true)` adds `thumbs-up → confirm` to the
+normal bindings while a [shape suggestion](shape-recognition.md) is on screen, so drawing keeps
+working. Held for the 400 ms answer hold, it sends a `confirm` trigger; hand input accepts the
+suggestion when no prompt is open.
 
 Every mode change ends any canvas action and latches held gestures, so the pinch that chose a
 menu item cannot start a stroke, and a fist that cancels cannot start panning. If the drawing
@@ -398,7 +408,8 @@ cancels. Clearing is undoable. An empty canvas shows "Nothing to clear" instead 
   that is the pinned-points behaviour, but it is abrupt. Switch rotation off if this gets in
   the way.
 - **Menu holds and answer holds are untested on real hands.** The 700 ms still hold, the
-  stillness tolerance and the thumbs-up/fist answers were checked only on synthetic poses.
+  stillness tolerance and the thumbs-up/fist answers (including thumbs up to accept a shape)
+  were checked only on synthetic poses.
 - **Lighting, skin tones, gloves, motion blur and hands at the image edge** are untested
   beyond the fixtures. The tracker's own limits apply (see `docs/hand-tracking.md`).
 

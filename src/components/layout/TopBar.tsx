@@ -21,6 +21,7 @@ import { useEditorStore } from '../../state/editorStore';
 import { LogoMark } from '../brand/LogoMark';
 import { SaveStatus } from '../project/SaveStatus';
 import { IconButton } from '../ui/IconButton';
+import { DrawingModeSelector } from './DrawingModeSelector';
 import { DrawingNameField } from './DrawingNameField';
 
 const apple = isApplePlatform();
@@ -83,6 +84,8 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
       <DrawingNameField />
       <SaveStatus />
 
+      <div className="flex-1" />
+      <DrawingModeSelector />
       <div className="flex-1" />
 
       <IconButton

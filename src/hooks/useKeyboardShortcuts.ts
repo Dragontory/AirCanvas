@@ -49,10 +49,20 @@ function shouldHoldHand(target: EventTarget | null): boolean {
   return !(isNativeControl(target) && isKeyboardFocused(target));
 }
 
+/**
+ * Whether Enter (or Space) belongs to the focused element: a text field, or a control focused
+ * with the keyboard. A control focused by a mouse click does not keep these keys from the canvas.
+ */
+export function isKeyForFocusedControl(target: EventTarget | null): boolean {
+  return isEditableTarget(target) || !shouldHoldHand(target);
+}
+
 export interface ShortcutContext {
   readonly engine: DrawingEngine;
   readonly toggleFullscreen: () => void;
   readonly toggleCamera: () => void;
+  readonly toggleDrawingMode: () => void;
+  readonly toggleArFreeze: () => void;
   /** Saves the open drawing immediately. */
   readonly save: () => void;
 }
@@ -131,6 +141,12 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'toggle-camera':
       context.toggleCamera();
       break;
+    case 'toggle-ar':
+      context.toggleDrawingMode();
+      break;
+    case 'toggle-ar-freeze':
+      context.toggleArFreeze();
+      break;
     case 'toggle-gesture-guide':
       store.toggleGestureGuide();
       break;
@@ -148,7 +164,8 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
 
 /** Installs the global keyboard shortcut handler. Dialogs handle their own keys while open. */
 export function useKeyboardShortcuts(context: ShortcutContext): void {
-  const { engine, toggleFullscreen, toggleCamera, save } = context;
+  const { engine, toggleFullscreen, toggleCamera, toggleDrawingMode, toggleArFreeze, save } =
+    context;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) {
@@ -173,7 +190,14 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
         return; // let sliders and other controls use their arrow keys
       }
       event.preventDefault();
-      dispatchShortcut(action, { engine, toggleFullscreen, toggleCamera, save });
+      dispatchShortcut(action, {
+        engine,
+        toggleFullscreen,
+        toggleCamera,
+        toggleDrawingMode,
+        toggleArFreeze,
+        save,
+      });
     };
     const handleKeyUp = (event: KeyboardEvent): void => {
       if (event.key === ' ' && useEditorStore.getState().panOverride) {
@@ -193,5 +217,5 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [engine, toggleFullscreen, toggleCamera, save]);
+  }, [engine, toggleFullscreen, toggleCamera, toggleDrawingMode, toggleArFreeze, save]);
 }

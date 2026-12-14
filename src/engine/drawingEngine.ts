@@ -9,6 +9,7 @@ import {
   EditLayerCommand,
   MoveLayerCommand,
   MoveStrokesCommand,
+  ReplaceStrokeCommand,
 } from './commands';
 import { DrawingDocument, type DocumentChange, type DocumentContents } from './document';
 import {
@@ -20,7 +21,7 @@ import {
 } from './geometry';
 import { CommandHistory, DEFAULT_HISTORY_LIMIT } from './history';
 import { createId } from './ids';
-import { isDegenerateShape, ShapeBuilder } from './shapes';
+import { isDegenerateShape, ShapeBuilder, shapeOutline } from './shapes';
 import { DEFAULT_MIN_POINT_DISTANCE, StrokeBuilder } from './strokeBuilder';
 import {
   createLayer,
@@ -544,6 +545,40 @@ export class DrawingEngine {
         return false;
       }
       this.history.execute(new MoveStrokesCommand(this.selected, dx, dy));
+      return true;
+    });
+  }
+
+  /**
+   * Replaces a freehand stroke with an exact shape (shape recognition), keeping its id, layer,
+   * style and start time; the outline takes the stroke's duration as its timestamp. One undoable
+   * step, labelled e.g. "Convert to circle". Refused (false) while a stroke or a move is in
+   * progress, for erasers and shapes, for strokes on locked or hidden layers, and for strokes
+   * that no longer exist.
+   */
+  convertToShape(id: string, shape: ShapeDescriptor, label: string): boolean {
+    return this.batched(() => {
+      const stroke = this.document.getStroke(id);
+      if (
+        stroke === undefined ||
+        stroke.shape !== undefined ||
+        stroke.brush === 'eraser' ||
+        this.isDrawing ||
+        this.transientEdit !== null ||
+        !this.isEditableLayer(stroke.layerId) ||
+        isDegenerateShape(shape)
+      ) {
+        return false;
+      }
+      const duration = stroke.points[stroke.points.length - 1]?.t ?? 0;
+      const replacement: Stroke = {
+        ...stroke,
+        points: shapeOutline(shape).map(({ x, y }) => ({ x, y, t: duration, pressure: 0.5 })),
+        shape,
+      };
+      this.history.execute(
+        new ReplaceStrokeCommand(stroke, replacement, `Convert to ${label.toLowerCase()}`),
+      );
       return true;
     });
   }

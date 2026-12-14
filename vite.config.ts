@@ -25,6 +25,17 @@ export default defineConfig({
   preview: {
     headers: SECURITY_HEADERS,
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        // Libraries change less often than the app: a separate chunk stays cached across
+        // releases, and keeps each chunk under the size warning.
+        codeSplitting: {
+          groups: [{ name: 'vendor', test: /[\\/]node_modules[\\/]/ }],
+        },
+      },
+    },
+  },
   worker: {
     format: 'es',
   },

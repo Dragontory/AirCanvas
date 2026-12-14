@@ -151,6 +151,8 @@ const HOLD_KINDS: Readonly<Partial<Record<string, HoldKind>>> = {
 export class ControlCoordinator {
   private config: CoordinatorConfig;
   private mode: ControlMode = 'normal';
+  /** A held thumbs up in normal mode accepts something on offer (a shape suggestion). */
+  private accepting = false;
   private readonly machines = new Map<number, GestureMachine>();
   private readonly handedness = new Map<number, Handedness>();
   private primaryId: number | null = null;
@@ -194,6 +196,14 @@ export class ControlCoordinator {
     }
     this.palmSince = null;
     this.palmLatched = true;
+  }
+
+  /**
+   * While enabled (the app offers something to accept, such as a recognised shape), a thumbs up
+   * held in normal mode sends a `confirm` trigger. Drawing gestures keep working meanwhile.
+   */
+  setAcceptGesture(enabled: boolean): void {
+    this.accepting = enabled;
   }
 
   update(time: number, hands: readonly CoordinatorHand[]): ControlUpdate {
@@ -243,6 +253,9 @@ export class ControlCoordinator {
     for (const event of pu?.events ?? []) {
       if (event.type === 'begin' && event.action === 'menu') {
         events.push({ type: 'trigger', trigger: 'menu', since: event.since });
+      }
+      if (event.type === 'begin' && event.action === 'confirm') {
+        events.push({ type: 'trigger', trigger: 'confirm', since: event.since });
       }
     }
     this.updateCanvasAction(time, primary, pu, secondary, su, events);
@@ -295,9 +308,11 @@ export class ControlCoordinator {
         return CONFIRM_BINDINGS;
       case 'normal':
         // Both palms open is the clear gesture: it must never open the menu on the way.
-        return secondary?.gesture === 'open-palm'
-          ? DRAWING_BINDINGS
-          : { ...DRAWING_BINDINGS, 'open-palm': 'menu' };
+        return {
+          ...DRAWING_BINDINGS,
+          ...(secondary?.gesture === 'open-palm' ? {} : { 'open-palm': 'menu' as const }),
+          ...(this.accepting ? { 'thumbs-up': 'confirm' as const } : {}),
+        };
     }
   }
 

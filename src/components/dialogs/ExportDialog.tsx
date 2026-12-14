@@ -1,5 +1,10 @@
 import { useId, useState } from 'react';
+import { arFrameBounds } from '../../ar/arFrame';
+import { renderArComposite } from '../../ar/arExport';
+import { captureArBackdrop } from '../../ar/arStore';
 import { useProjectManager } from '../../app/projectContext';
+import { useTrackingSession } from '../../app/trackingContext';
+import { previewAspect } from '../tracking/previewGeometry';
 import { downloadBlob, downloadText } from '../../project/download';
 import {
   canvasToBlob,
@@ -17,14 +22,48 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { SegmentedControl } from '../ui/SegmentedControl';
 
-export type ExportFormat = 'png' | 'png-transparent' | 'svg' | 'project';
+export type ExportFormat =
+  'png' | 'png-transparent' | 'svg' | 'project' | 'ar-composite' | 'ar-ink' | 'ar-svg';
 
-const FORMATS: readonly {
+interface FormatEntry {
   readonly value: ExportFormat;
   readonly label: string;
   readonly description: string;
   readonly extension: string;
-}[] = [
+}
+
+const PROJECT_FORMAT_ENTRY: FormatEntry = {
+  value: 'project',
+  label: 'AirCanvas project',
+  description: 'Editable layers and strokes. Import it later to keep drawing.',
+  extension: PROJECT_FILE_EXTENSION,
+};
+
+/** AR mode exports cover the camera image's area (the AR frame). */
+const AR_FORMATS: readonly FormatEntry[] = [
+  {
+    value: 'ar-composite',
+    label: 'Camera and drawing',
+    description:
+      'PNG of what AR mode shows: the camera image (frozen, or the current frame) with your drawing over it.',
+    extension: ' (camera).png',
+  },
+  {
+    value: 'ar-ink',
+    label: 'Drawing only',
+    description: 'Transparent PNG of the ink over the camera area, without the camera image.',
+    extension: ' (drawing).png',
+  },
+  {
+    value: 'ar-svg',
+    label: 'SVG vector',
+    description: 'Scalable paths over the camera area, without the camera image.',
+    extension: '.svg',
+  },
+  PROJECT_FORMAT_ENTRY,
+];
+
+const FORMATS: readonly FormatEntry[] = [
   {
     value: 'png',
     label: 'PNG image',
@@ -44,12 +83,7 @@ const FORMATS: readonly {
       'Scalable paths with one group per layer. Pencil grain is exported as flat colour.',
     extension: '.svg',
   },
-  {
-    value: 'project',
-    label: 'AirCanvas project',
-    description: 'Editable layers and strokes. Import it later to keep drawing.',
-    extension: PROJECT_FILE_EXTENSION,
-  },
+  PROJECT_FORMAT_ENTRY,
 ];
 
 const SCALE_OPTIONS = EXPORT_SCALES.map((scale) => ({
@@ -60,21 +94,34 @@ const SCALE_OPTIONS = EXPORT_SCALES.map((scale) => ({
 /** Downloads the drawing as an image or a project file. Hidden layers are never exported. */
 export function ExportDialog() {
   const manager = useProjectManager();
+  const tracking = useTrackingSession();
   const closeDialog = useEditorStore((state) => state.closeDialog);
-  const [format, setFormat] = useState<ExportFormat>('png');
-  const [scale, setScale] = useState<ExportScale>(2);
+  const ar = useEditorStore((state) => state.mode === 'ar');
+  const opacity = useEditorStore((state) => state.arVideoOpacity);
+  const [format, setFormat] = useState<ExportFormat>(ar ? 'ar-composite' : 'png');
+  const [scale, setScale] = useState<ExportScale>(ar ? 1 : 2);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Read once: whether there is a camera image to put in the composite.
+  const [hasCameraImage] = useState(() => captureArBackdrop() !== null);
   const groupId = useId();
 
+  const formats = ar ? AR_FORMATS : FORMATS;
   const scene = manager.scene();
-  const bounds = exportBounds(scene);
+  const frame = ar ? arFrameBounds(previewAspect(tracking.store.getState())) : null;
+  const inkBounds = exportBounds(scene);
+  const bounds = frame ?? inkBounds;
   const isImage = format !== 'project';
-  const isRaster = format === 'png' || format === 'png-transparent';
+  const isRaster =
+    format === 'png' ||
+    format === 'png-transparent' ||
+    format === 'ar-composite' ||
+    format === 'ar-ink';
   const size = bounds === null ? null : rasterSize(bounds, scale);
-  const chosen = FORMATS.find((entry) => entry.value === format)!;
+  const chosen = formats.find((entry) => entry.value === format) ?? formats[0]!;
   const fileName = projectFileName(scene.name, chosen.extension);
-  const nothingVisible = isImage && bounds === null;
+  // The composite always has something to show (at least the camera area).
+  const nothingVisible = isImage && format !== 'ar-composite' && inkBounds === null;
 
   const runExport = async (): Promise<void> => {
     setBusy(true);
@@ -82,10 +129,30 @@ export function ExportDialog() {
     try {
       if (format === 'project') {
         downloadText(manager.exportJson(), fileName, 'application/json');
-      } else if (format === 'svg') {
-        const svg = renderSvg(scene, { transparent: false });
+      } else if (format === 'svg' || format === 'ar-svg') {
+        const svg = renderSvg(
+          scene,
+          frame === null ? { transparent: false } : { transparent: true, bounds: frame },
+        );
         if (svg !== null) {
           downloadText(svg, fileName, 'image/svg+xml');
+        }
+      } else if (format === 'ar-composite' || format === 'ar-ink') {
+        const area = frame ?? arFrameBounds(previewAspect(tracking.store.getState()));
+        const canvas =
+          format === 'ar-composite'
+            ? renderArComposite(scene, {
+                frame: area,
+                scale,
+                backdrop: captureArBackdrop(),
+                mirror: tracking.store.getState().preferences.mirror,
+                opacity,
+              })
+            : renderRaster(scene, { scale, transparent: true, bounds: area });
+        if (canvas !== null) {
+          downloadBlob(await canvasToBlob(canvas), fileName);
+          canvas.width = 0;
+          canvas.height = 0;
         }
       } else {
         const canvas = renderRaster(scene, { scale, transparent: format === 'png-transparent' });
@@ -108,7 +175,7 @@ export function ExportDialog() {
         Export
       </h2>
       <div role="radiogroup" aria-labelledby="export-title" className="mt-3 flex flex-col gap-1.5">
-        {FORMATS.map((entry) => (
+        {formats.map((entry) => (
           <label
             key={entry.value}
             className={cx(
@@ -156,6 +223,18 @@ export function ExportDialog() {
             </span>
           )}
         </div>
+      )}
+
+      {format === 'ar-composite' && !hasCameraImage && (
+        <p role="status" className="mt-4 text-xs text-ink-2">
+          There is no camera image right now, so the background will be black. Start the camera or
+          freeze an image first to include it.
+        </p>
+      )}
+      {ar && format !== 'project' && (
+        <p className="mt-4 text-xs leading-relaxed text-ink-3">
+          AR exports cover the camera image’s area. Ink drawn outside it is left out.
+        </p>
       )}
 
       <p className="mt-4 truncate text-xs text-ink-3">

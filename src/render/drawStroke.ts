@@ -16,6 +16,11 @@ export interface StrokeRenderOptions {
 
 export const DEFAULT_RENDER_OPTIONS: StrokeRenderOptions = { highlighterBlend: 'multiply' };
 
+/** Rectangles and polygons are drawn with mitred joins, so their corners stay sharp. */
+export function hasSharpCorners(stroke: { readonly shape?: ShapeDescriptor | undefined }): boolean {
+  return stroke.shape?.kind === 'rectangle' || stroke.shape?.kind === 'polygon';
+}
+
 /** Traces the stroke's geometry into the current path without painting it. */
 export function traceStroke(context: CanvasRenderingContext2D, stroke: RenderableStroke): void {
   if (stroke.shape !== undefined) {
@@ -69,8 +74,8 @@ export function drawStroke(
     context.strokeStyle = paint;
     context.lineWidth = stroke.width;
     context.lineCap = render.lineCap;
-    // Rectangles keep crisp mitred corners; everything else uses round joins.
-    context.lineJoin = stroke.shape?.kind === 'rectangle' ? 'miter' : render.lineJoin;
+    // Rectangles and polygons keep crisp mitred corners; everything else uses round joins.
+    context.lineJoin = hasSharpCorners(stroke) ? 'miter' : render.lineJoin;
     context.beginPath();
     traceStroke(context, stroke);
     context.stroke();

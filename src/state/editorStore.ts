@@ -1,7 +1,10 @@
 import { create } from 'zustand';
 import { clampOpacity, clampSize, stepSize } from '../engine/brushes';
 import type { StrokeStyle } from '../engine/types';
+import type { ShapeSensitivity } from '../recognition/shapeRecognition';
 import type { CanvasBackground, GridStyle } from '../render/background';
+import { clamp } from '../math/scalar';
+import type { DrawingMode } from './drawingMode';
 import { normalizeHexColor } from '../utils/color';
 import { DEFAULT_COLOR } from './palette';
 import {
@@ -31,6 +34,8 @@ export const BACKGROUND_COLORS: Readonly<Record<'dark' | 'light', string>> = {
 };
 
 export const MAX_RECENT_COLORS = 8;
+/** AR mode: the camera image's opacity is adjustable within this range. */
+export const AR_VIDEO_OPACITY_RANGE = [0.1, 1] as const;
 export const DEFAULT_DRAWING_NAME = 'Untitled drawing';
 export const MAX_DRAWING_NAME_LENGTH = 80;
 
@@ -53,6 +58,15 @@ export interface EditorState {
   readonly backgroundPreset: BackgroundPreset;
   readonly customBackground: string;
   readonly grid: GridStyle;
+  /** Canvas or AR (the camera image as the background). Saved with the drawing. */
+  readonly mode: DrawingMode;
+  /** AR mode: opacity of the camera image over a black backdrop. */
+  readonly arVideoOpacity: number;
+  /** AR mode: draw the tracked hand skeleton over the camera image. */
+  readonly arShowSkeleton: boolean;
+  /** Offer to turn finished freehand strokes into recognised shapes. */
+  readonly smartShapes: boolean;
+  readonly shapeSensitivity: ShapeSensitivity;
   readonly recentColors: readonly string[];
   readonly drawingName: string;
   readonly inspectorOpen: boolean;
@@ -77,6 +91,11 @@ export interface EditorActions {
   /** Sets and selects a custom background colour. */
   readonly setCustomBackground: (color: string) => void;
   readonly setGrid: (grid: GridStyle) => void;
+  readonly setMode: (mode: DrawingMode) => void;
+  readonly setArVideoOpacity: (opacity: number) => void;
+  readonly setArShowSkeleton: (show: boolean) => void;
+  readonly setSmartShapes: (enabled: boolean) => void;
+  readonly setShapeSensitivity: (sensitivity: ShapeSensitivity) => void;
   readonly recordColorUse: (color: string) => void;
   readonly renameDrawing: (name: string) => void;
   readonly toggleInspector: () => void;
@@ -106,6 +125,11 @@ export function createInitialEditorState(): EditorState {
     backgroundPreset: 'dark',
     customBackground: '#24304a',
     grid: 'dots',
+    mode: 'canvas',
+    arVideoOpacity: 1,
+    arShowSkeleton: false,
+    smartShapes: false,
+    shapeSensitivity: 'medium',
     recentColors: [],
     drawingName: DEFAULT_DRAWING_NAME,
     inspectorOpen: true,
@@ -157,9 +181,17 @@ export function selectToolStyle(state: EditorState, tool: StyledToolId): StrokeS
   };
 }
 
+/**
+ * What the renderer paints behind the ink. In AR mode the camera image is shown behind a
+ * transparent canvas instead, and the grid is hidden.
+ */
 export function selectCanvasBackground(
-  state: Pick<EditorState, 'backgroundPreset' | 'customBackground' | 'grid'>,
+  state: Pick<EditorState, 'backgroundPreset' | 'customBackground' | 'grid'> &
+    Partial<Pick<EditorState, 'mode'>>,
 ): CanvasBackground {
+  if (state.mode === 'ar') {
+    return { color: null, grid: 'none' };
+  }
   const color =
     state.backgroundPreset === 'transparent'
       ? null
@@ -225,6 +257,27 @@ export const useEditorStore = create<EditorStore>()((set, get) => {
     },
     setGrid: (grid) => {
       set({ grid });
+    },
+    setMode: (mode) => {
+      if (get().mode !== mode) {
+        set({ mode });
+      }
+    },
+    setArVideoOpacity: (opacity) => {
+      if (Number.isFinite(opacity)) {
+        set({
+          arVideoOpacity: clamp(opacity, AR_VIDEO_OPACITY_RANGE[0], AR_VIDEO_OPACITY_RANGE[1]),
+        });
+      }
+    },
+    setArShowSkeleton: (show) => {
+      set({ arShowSkeleton: show });
+    },
+    setSmartShapes: (enabled) => {
+      set({ smartShapes: enabled });
+    },
+    setShapeSensitivity: (sensitivity) => {
+      set({ shapeSensitivity: sensitivity });
     },
     recordColorUse: (color) => {
       set((state) => ({ recentColors: pushRecentColor(state.recentColors, color) }));

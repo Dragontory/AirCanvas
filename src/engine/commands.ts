@@ -121,6 +121,33 @@ export class MoveStrokesCommand implements Command {
   }
 }
 
+/**
+ * Replaces one stroke with another of the same id: a freehand stroke with the shape it was
+ * recognised as. Reverting restores the original object, samples and all.
+ */
+export class ReplaceStrokeCommand implements Command {
+  readonly label: string;
+  readonly original: Stroke;
+  readonly replacement: Stroke;
+
+  constructor(original: Stroke, replacement: Stroke, label: string) {
+    if (original.id !== replacement.id) {
+      throw new Error('A replacement stroke must keep the original id');
+    }
+    this.original = original;
+    this.replacement = replacement;
+    this.label = label;
+  }
+
+  apply(document: DrawingDocument): void {
+    document.updateStrokes([this.replacement]);
+  }
+
+  revert(document: DrawingDocument): void {
+    document.updateStrokes([this.original]);
+  }
+}
+
 /** Adds a layer at a position in the stacking order. */
 export class AddLayerCommand implements Command {
   readonly label = 'Add layer';

@@ -2,7 +2,7 @@ import type { Stroke } from '../engine/types';
 import type { Bounds } from '../math/bounds';
 import { highlighterBlendFor } from '../render/background';
 import { BRUSH_RENDER_STYLES } from '../render/brushRenderStyles';
-import type { RenderableStroke } from '../render/drawStroke';
+import { hasSharpCorners, type RenderableStroke } from '../render/drawStroke';
 import { traceShape, traceSmoothPath, type ShapePathSink } from '../render/strokePath';
 import { exportBounds, visibleStrokes, type ExportScene } from './exportScene';
 
@@ -94,7 +94,7 @@ function strokeElement(stroke: Stroke, blend: string): string {
       ? `<circle cx="${num(first.x)}" cy="${num(first.y)}" r="${num(radius)}" fill="${paint}"${extra}/>`
       : `<rect x="${num(first.x - radius)}" y="${num(first.y - radius)}" width="${num(stroke.width)}" height="${num(stroke.width)}" fill="${paint}"${extra}/>`;
   }
-  const join = stroke.shape?.kind === 'rectangle' ? 'miter' : render.lineJoin;
+  const join = hasSharpCorners(stroke) ? 'miter' : render.lineJoin;
   return (
     `<path d="${strokePathData(stroke)}" fill="none" stroke="${paint}" ` +
     `stroke-width="${num(stroke.width)}" stroke-linecap="${render.lineCap}" ` +
@@ -161,8 +161,11 @@ function layerMarkup(
  *
  * Returns `null` when nothing is visible.
  */
-export function renderSvg(scene: ExportScene, options: { transparent: boolean }): string | null {
-  const bounds = exportBounds(scene);
+export function renderSvg(
+  scene: ExportScene,
+  options: { transparent: boolean; bounds?: Bounds },
+): string | null {
+  const bounds = options.bounds ?? exportBounds(scene);
   if (bounds === null) {
     return null;
   }

@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **7 of 11 — complete**, awaiting review                            |
-| Next iteration     | 8 — AR drawing mode and smart shape recognition                    |
-| Approx. completion | ~64%                                                               |
+| Current iteration  | **8 of 11 — complete**, awaiting review                            |
+| Next iteration     | 9 — Spatial (3D) drawing mode                                      |
+| Approx. completion | ~73%                                                               |
 | Last updated       | 2026-12-14                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -33,8 +33,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 5   | Gesture engine and hands-free drawing            | ✅ Complete |
 | 6   | Radial menu and two-handed interaction           | ✅ Complete |
 | 7   | Layers, projects, persistence and export         | ✅ Complete |
-| 8   | AR drawing mode and smart shape recognition      | ⏳ Next     |
-| 9   | Spatial (3D) drawing mode                        | Planned     |
+| 8   | AR drawing mode and smart shape recognition      | ✅ Complete |
+| 9   | Spatial (3D) drawing mode                        | ⏳ Next     |
 | 10  | Replay and timelapse, settings, calibration      | Planned     |
 | 11  | Performance instrumentation, Python lab, release | Planned     |
 
@@ -253,13 +253,52 @@ command (`UpdateStrokes`-style, keeping id, layer and timestamps). Project files
 round-tripping: new stroke kinds need a format version bump and a migration in
 `PROJECT_MIGRATIONS`.
 
-## 8. AR drawing mode and smart shape recognition
+## 8. AR drawing mode and smart shape recognition ✅
 
-- [ ] AR mode: mirrored webcam background, persistent screen-anchored ink, freeze/resume, video opacity
-- [ ] Composite export (video + ink) and ink-only export
-- [ ] Shape recognition: line, circle, ellipse, rectangle, triangle, polygon (least-squares fits, RDP,
-      circularity, closure), suggestion UI, sensitivity, undoable conversion
-- [ ] Synthetic tests: sizes, rotations, noise levels, irregular freehand
+**Goal:** draw over the live camera image, and let rough shapes become clean ones on request.
+
+- [x] Drawing mode selector **Canvas | AR** in the top bar (`A`, gesture menu); the mode is saved
+      with the drawing (format v2, `canvas.mode`); entering AR starts the camera if it is off
+- [x] AR mode: mirrored, contain-fitted live video behind a transparent canvas; **screen-anchored**
+      ink on a fixed 1280-unit frame (view locked, canvas view remembered and restored and the one
+      autosaved); video opacity 10–100%; optional hand skeleton; camera-off/error card; playback
+      notice (`docs/ar-mode.md`)
+- [x] Freeze/resume (`Shift+F`, status chip, inspector, gesture menu): an in-memory still, never
+      saved; drawing continues over it
+- [x] Hands in AR: cursor mapped through the image's on-screen rectangle, so it sits on the
+      fingertip in the video
+- [x] Exports in AR: **Camera and drawing** (composite PNG: still/video frame at the chosen
+      opacity, mirrored as on screen, then the ink), **Drawing only** (transparent PNG) and SVG,
+      all covering the AR frame; project file
+- [x] Shape recognition (`src/recognition/`): resampling, total-least-squares line, ellipse from
+      area moments, Kåsa circle, RDP polygon with corner refinement and a cornerness check, right
+      angle rectangle fit, scores relative to sensitivity thresholds, ambiguity margin, snapping
+      to screen axes; line, circle, ellipse, rectangle, triangle, polygon (4–8 sides)
+      (`docs/shape-recognition.md`)
+- [x] Suggestion UI, off by default: dashed preview + chip; accept with `Enter`, Convert or a held
+      thumbs up (bound only while a suggestion is shown); keep with `Esc`, Keep, the next stroke or
+      8 s; Low/Medium/High sensitivity; conversion is one undoable `ReplaceStrokeCommand` keeping
+      id, layer, style and timestamps; new `polygon` shape kind (render, hit test, SVG, format)
+- [x] Synthetic tests: 6 kinds × sizes × rotations × noise levels × seeds, 13 kinds of irregular
+      stroke (none recognised at any sensitivity), geometry accuracy, overshoot, gaps, direction
+      and speed independence; generated benchmark `docs/benchmarks/shape-recognition.md`
+      (`npm run bench:shapes`), checked by a test; 783 tests
+- [x] Browser verification in headless Chromium with a fake camera (still photos): suggestions
+      and conversions, AR backdrop, opacity, skeleton alignment, freeze, all AR exports decoded,
+      production build (`docs/testing.md`, iteration 8 log)
+- [x] Build: dependencies split into a `vendor` chunk (no chunk-size warning)
+- [ ] AR mode, freeze and thumbs-up accept with a **physical webcam**: not verified
+- [ ] Recogniser thresholds checked on **real** hand-drawn strokes (mouse, pen, hands): not done;
+      tuned on synthetic strokes only
+- [ ] World-anchored AR (scene tracking): not implemented; ink is screen-anchored by design
+
+Hand-off to iteration 9: the drawing mode is a union in `src/state/drawingMode.ts`, saved as
+`canvas.mode`; adding `'3d'` needs a format version bump (v3, with a v2→v3 migration) because
+v2 validates the mode strictly. `switchDrawingMode` (`src/app/drawingModeActions.ts`) and
+`attachArMode` show how a mode takes over the viewport and restores the canvas view on exit.
+3D strokes need their own data (3D samples) rather than the 2D `Stroke`; keep the 2D engine
+untouched and give the 3D scene its own document, history and export (GLB). Hand input already
+exposes the cursor and gesture events independently of the 2D engine.
 
 ## 9. Spatial (3D) drawing mode
 
@@ -291,47 +330,56 @@ round-tripping: new stroke kinds need a format version bump and a migration in
 
 ## Decision log
 
-| Date       | Decision                                                                 | Rationale (details in `docs/architecture.md`)                                              |
-| ---------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| 2026-12-13 | Hand tracking runs in the browser (MediaPipe Tasks Vision, WASM + WebGL) | No frame transport, one camera owner, AR mode needs video in the browser anyway            |
-| 2026-12-13 | No FastAPI server; Python limited to an optional offline lab             | Avoids infrastructure with no runtime role                                                 |
-| 2026-12-13 | TypeScript 6.0 rather than 7.0                                           | `typescript-eslint` 8.75 supports `typescript <6.1`                                        |
-| 2026-12-13 | Document data in a framework-free engine; UI state in Zustand            | High-frequency input never triggers React renders                                          |
-| 2026-12-13 | Eraser is a vector stroke composited with `destination-out`              | Keeps erasing replayable and undoable without rasterising the document                     |
-| 2026-12-13 | View stored as similarity parameters, not a matrix                       | No accumulated shear/drift; exact inverse; readable zoom and angle                         |
-| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged                |
-| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones                    |
-| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                                        |
-| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only    | Current Tasks docs: labels refer to the subject's hands for unmirrored input               |
-| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)        | The library posts usage logs to Google every ~60 s; frames must stay local                 |
-| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin  | Offline, no CDN, runtime always matches the JS package version                             |
-| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident             |
-| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard         | Bounded latency under load; first software-GPU inference measured at ~3 s                  |
-| 2026-12-13 | Auto delegate skips software-rendered WebGL                              | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference                          |
-| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands              | Tests the hand model against genuine MediaPipe output, without storing images              |
-| 2026-12-13 | Timing statistics restart when the tracker restarts                      | Percentiles never mix two inference devices                                                |
-| 2026-12-13 | One Euro is the default cursor filter (β 20, d_cutoff 1.5 Hz)            | Only filter improving jitter, shape and overshoot at once, at < 8 ms lag (synthetic)       |
-| 2026-12-13 | Filter in image-height units with one speed norm for both axes           | Same behaviour in every direction and at every camera resolution                           |
-| 2026-12-13 | One Euro speed from raw samples, seeded on the first interval            | Estimate-based speed is biased by 1 + lag/Δt; seeding cuts post-dropout error 7.9 → 4.6 px |
-| 2026-12-13 | Centripetal (α = 0.5) Catmull-Rom with corner detection for hand strokes | Passes through samples, no loops at uneven spacing, sharp corners stay sharp               |
-| 2026-12-13 | Benchmark results generated into the repo and checked by a test          | Published numbers always match the code; nothing typed in by hand                          |
-| 2026-12-13 | Pinch = press with the current tool; tool sessions shared with the mouse | One implementation per tool; shapes, select and pan work by hand with no extra code        |
-| 2026-12-13 | Pinch also requires the index finger away from the palm (`indexReach`)   | A real fist has a pinch ratio of 0.32: fingertip distance alone reads fists as pinches     |
-| 2026-12-13 | Gesture state machine runs in the tracking session                       | Recordings drive gestures exactly like the camera; tests use the real pipeline             |
-| 2026-12-13 | Interaction region in displayed coordinates with the viewport's aspect   | Mirror-correct mapping that follows the preview; uniform scale keeps circles round         |
-| 2026-12-13 | Uncertain samples held back and dropped on release (≤ 150 ms)            | Removes the release hook without delaying committed ink by more than 150 ms                |
-| 2026-12-13 | Gesture guide is a floating card, not a dialog                           | A modal would block the canvas and could not be dismissed by hand                          |
-| 2026-12-14 | One gesture machine per hand, combined by a pure coordinator             | Timing and loss handling stay per hand; two-hand rules are testable on features alone      |
-| 2026-12-14 | Gesture meaning set by bindings per mode, latched on every mode change   | The pinch that chooses a menu item, or answers a prompt, can never draw                    |
-| 2026-12-14 | Two-hand view computed from the gesture's start, not per-frame deltas    | No drift; both pinch points stay pinned; resumption re-anchors instead of jumping          |
-| 2026-12-14 | Strokes younger than 300 ms are discarded when the second hand pinches   | Two pinches are never exactly simultaneous; the first one should not leave ink             |
-| 2026-12-14 | Menu items chosen by direction; choice taken at the pinch start          | Small movements reach every item; closing the fingers cannot change the choice             |
-| 2026-12-14 | Clear confirmation is a non-modal card answered by gesture or mouse      | A modal dialog could not be answered by hand; clearing stays undoable                      |
-| 2026-12-14 | Three layer caches (below / active / above) instead of one per layer     | Memory independent of layer count; drawing touches only the active cache                   |
-| 2026-12-14 | Each layer composited in isolation, then drawn with its opacity          | Erasers cut only their own layer; translucent layers do not show their own overlaps        |
-| 2026-12-14 | Visibility and lock are not undoable; name, opacity and order are        | Toggling what you see is not an edit; matches common editors                               |
-| 2026-12-14 | One JSON format for files and IndexedDB, validated on every read         | A damaged database record is reported like a damaged file, never crashes the editor        |
-| 2026-12-14 | Samples stored as flat arrays rounded to 1/100 unit                      | ~2.5× smaller files; error far below a pixel; re-serialising is lossless                   |
-| 2026-12-14 | Shapes saved as exact descriptors, outline rebuilt on load               | A hand-edited file cannot make a shape's outline disagree with the shape                   |
-| 2026-12-14 | Autosave after 1 s of quiet (max 8 s), not on every stroke               | Bounded loss on a crash without writing during continuous drawing                          |
-| 2026-12-14 | SVG erasers exported as luminance masks over earlier ink                 | Same arithmetic as `destination-out`; later ink stays uncut, as on the canvas              |
+| Date       | Decision                                                                 | Rationale (details in `docs/architecture.md`)                                                |
+| ---------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| 2026-12-13 | Hand tracking runs in the browser (MediaPipe Tasks Vision, WASM + WebGL) | No frame transport, one camera owner, AR mode needs video in the browser anyway              |
+| 2026-12-13 | No FastAPI server; Python limited to an optional offline lab             | Avoids infrastructure with no runtime role                                                   |
+| 2026-12-13 | TypeScript 6.0 rather than 7.0                                           | `typescript-eslint` 8.75 supports `typescript <6.1`                                          |
+| 2026-12-13 | Document data in a framework-free engine; UI state in Zustand            | High-frequency input never triggers React renders                                            |
+| 2026-12-13 | Eraser is a vector stroke composited with `destination-out`              | Keeps erasing replayable and undoable without rasterising the document                       |
+| 2026-12-13 | View stored as similarity parameters, not a matrix                       | No accumulated shear/drift; exact inverse; readable zoom and angle                           |
+| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged                  |
+| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones                      |
+| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                                          |
+| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only    | Current Tasks docs: labels refer to the subject's hands for unmirrored input                 |
+| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)        | The library posts usage logs to Google every ~60 s; frames must stay local                   |
+| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin  | Offline, no CDN, runtime always matches the JS package version                               |
+| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident               |
+| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard         | Bounded latency under load; first software-GPU inference measured at ~3 s                    |
+| 2026-12-13 | Auto delegate skips software-rendered WebGL                              | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference                            |
+| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands              | Tests the hand model against genuine MediaPipe output, without storing images                |
+| 2026-12-13 | Timing statistics restart when the tracker restarts                      | Percentiles never mix two inference devices                                                  |
+| 2026-12-13 | One Euro is the default cursor filter (β 20, d_cutoff 1.5 Hz)            | Only filter improving jitter, shape and overshoot at once, at < 8 ms lag (synthetic)         |
+| 2026-12-13 | Filter in image-height units with one speed norm for both axes           | Same behaviour in every direction and at every camera resolution                             |
+| 2026-12-13 | One Euro speed from raw samples, seeded on the first interval            | Estimate-based speed is biased by 1 + lag/Δt; seeding cuts post-dropout error 7.9 → 4.6 px   |
+| 2026-12-13 | Centripetal (α = 0.5) Catmull-Rom with corner detection for hand strokes | Passes through samples, no loops at uneven spacing, sharp corners stay sharp                 |
+| 2026-12-13 | Benchmark results generated into the repo and checked by a test          | Published numbers always match the code; nothing typed in by hand                            |
+| 2026-12-13 | Pinch = press with the current tool; tool sessions shared with the mouse | One implementation per tool; shapes, select and pan work by hand with no extra code          |
+| 2026-12-13 | Pinch also requires the index finger away from the palm (`indexReach`)   | A real fist has a pinch ratio of 0.32: fingertip distance alone reads fists as pinches       |
+| 2026-12-13 | Gesture state machine runs in the tracking session                       | Recordings drive gestures exactly like the camera; tests use the real pipeline               |
+| 2026-12-13 | Interaction region in displayed coordinates with the viewport's aspect   | Mirror-correct mapping that follows the preview; uniform scale keeps circles round           |
+| 2026-12-13 | Uncertain samples held back and dropped on release (≤ 150 ms)            | Removes the release hook without delaying committed ink by more than 150 ms                  |
+| 2026-12-13 | Gesture guide is a floating card, not a dialog                           | A modal would block the canvas and could not be dismissed by hand                            |
+| 2026-12-14 | One gesture machine per hand, combined by a pure coordinator             | Timing and loss handling stay per hand; two-hand rules are testable on features alone        |
+| 2026-12-14 | Gesture meaning set by bindings per mode, latched on every mode change   | The pinch that chooses a menu item, or answers a prompt, can never draw                      |
+| 2026-12-14 | Two-hand view computed from the gesture's start, not per-frame deltas    | No drift; both pinch points stay pinned; resumption re-anchors instead of jumping            |
+| 2026-12-14 | Strokes younger than 300 ms are discarded when the second hand pinches   | Two pinches are never exactly simultaneous; the first one should not leave ink               |
+| 2026-12-14 | Menu items chosen by direction; choice taken at the pinch start          | Small movements reach every item; closing the fingers cannot change the choice               |
+| 2026-12-14 | Clear confirmation is a non-modal card answered by gesture or mouse      | A modal dialog could not be answered by hand; clearing stays undoable                        |
+| 2026-12-14 | Three layer caches (below / active / above) instead of one per layer     | Memory independent of layer count; drawing touches only the active cache                     |
+| 2026-12-14 | Each layer composited in isolation, then drawn with its opacity          | Erasers cut only their own layer; translucent layers do not show their own overlaps          |
+| 2026-12-14 | Visibility and lock are not undoable; name, opacity and order are        | Toggling what you see is not an edit; matches common editors                                 |
+| 2026-12-14 | One JSON format for files and IndexedDB, validated on every read         | A damaged database record is reported like a damaged file, never crashes the editor          |
+| 2026-12-14 | Samples stored as flat arrays rounded to 1/100 unit                      | ~2.5× smaller files; error far below a pixel; re-serialising is lossless                     |
+| 2026-12-14 | Shapes saved as exact descriptors, outline rebuilt on load               | A hand-edited file cannot make a shape's outline disagree with the shape                     |
+| 2026-12-14 | Autosave after 1 s of quiet (max 8 s), not on every stroke               | Bounded loss on a crash without writing during continuous drawing                            |
+| 2026-12-14 | SVG erasers exported as luminance masks over earlier ink                 | Same arithmetic as `destination-out`; later ink stays uncut, as on the canvas                |
+| 2026-12-14 | AR ink is screen-anchored on a fixed 1280-unit frame with a locked view  | Honest without scene tracking; the frame keeps ink aligned with the image at any window size |
+| 2026-12-14 | Camera image is a `<video>` behind a transparent canvas, not drawn in it | No per-frame canvas work for video; ink caches stay valid while the video plays              |
+| 2026-12-14 | Frozen AR stills kept in memory only                                     | Camera images never reach storage; only an explicit composite export writes one              |
+| 2026-12-14 | Shape recognition suggests, never converts, and is off by default        | Ordinary artwork is never changed without the user's say; conversion is undoable             |
+| 2026-12-14 | Polygon vertices kept only if they turn ≥ 25° and keep sides ≥ 12%       | Wobble at small sizes produced extra corners (rectangle → pentagon) in the benchmark         |
+| 2026-12-14 | Recognition benchmark generated into the repo and checked by a test      | Published rates and confusions always match the code; nothing typed by hand                  |
+| 2026-12-14 | New `polygon` shape kind; project format v2 (v1 files open unchanged)    | Triangles and polygons need exact vertices; v1 readers refuse v2 instead of losing shapes    |
+| 2026-12-14 | Thumbs up bound to accept only while a suggestion is shown               | No new mode: drawing gestures keep working, and the gesture has no meaning otherwise         |
+| 2026-12-14 | Dependencies split into a `vendor` chunk                                 | Removes the 500 kB warning; app updates no longer invalidate the cached libraries            |

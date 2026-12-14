@@ -20,6 +20,8 @@ interface SetupOptions {
   readonly tool?: ToolId;
   readonly eraserMode?: EraserMode;
   readonly lock?: InputLock;
+  /** AR mode: map the whole camera image onto this screen rectangle. */
+  readonly imageRect?: { x: number; y: number; width: number; height: number };
 }
 
 /** Four directions: up, right (stays open), down (nested level), left. */
@@ -47,6 +49,7 @@ function setup(options: SetupOptions = {}) {
   const modes: ControlMode[] = [];
   const menus: (MenuState | null)[] = [];
   let cleared = 0;
+  let accepted = 0;
   const controller = new HandInputController({
     context: {
       engine,
@@ -81,16 +84,28 @@ function setup(options: SetupOptions = {}) {
       modes.push(mode);
       playback.session.setControlMode(mode);
     },
+    onAccept: () => {
+      accepted += 1;
+    },
     ...(options.lock === undefined ? {} : { lock: options.lock }),
   });
   controller.menu.state.subscribe((state) => {
     menus.push(state);
   });
-  const log: { time: number; cursor: HandCanvasCursor | null }[] = [];
+  const log: { time: number; cursor: HandCanvasCursor | null; tip: Vec2 | null }[] = [];
   playback.session.frame.subscribe((frame) => {
-    controller.update(frame, { mirror: true, region: DEFAULT_REGION, twoHandRotation: true });
+    controller.update(frame, {
+      mirror: true,
+      region: DEFAULT_REGION,
+      twoHandRotation: true,
+      ...(options.imageRect === undefined ? {} : { imageRect: options.imageRect }),
+    });
     if (frame !== null) {
-      log.push({ time: frame.timestamp, cursor: controller.cursor.get() });
+      log.push({
+        time: frame.timestamp,
+        cursor: controller.cursor.get(),
+        tip: frame.hands[0]?.cursor.filtered ?? null,
+      });
     }
   });
   const cursorAt = (time: number): Vec2 =>
@@ -107,6 +122,7 @@ function setup(options: SetupOptions = {}) {
     modes,
     menus,
     cleared: () => cleared,
+    accepted: () => accepted,
   };
 }
 
@@ -114,6 +130,38 @@ const A = { x: 0.56, y: 0.8 };
 const B = { x: 0.44, y: 0.8 };
 
 describe('HandInputController', () => {
+  it('maps the whole camera image onto the AR image rectangle, so the cursor is on the finger', () => {
+    const imageRect = { x: 100, y: 50, width: 640, height: 360 };
+    const { playback, log } = setup({ imageRect });
+    playback.play([{ pose: 'point', durationMs: 300, from: A, to: B }]);
+    const samples = log.filter((entry) => entry.cursor !== null && entry.tip !== null);
+    expect(samples.length).toBeGreaterThan(5);
+    for (const { cursor, tip } of samples) {
+      // Mirrored: camera x is flipped before mapping, as the backdrop video is.
+      expect(cursor!.local.x).toBeCloseTo(imageRect.x + (1 - tip!.x) * imageRect.width, 6);
+      expect(cursor!.local.y).toBeCloseTo(imageRect.y + tip!.y * imageRect.height, 6);
+    }
+  });
+
+  it('accepts a shape suggestion with a held thumbs up when no prompt is open', () => {
+    const { playback, accepted, engine } = setup();
+    playback.session.setAcceptGesture(true);
+    playback.play([
+      { pose: 'point', durationMs: 300, from: A },
+      { pose: 'thumbs-up', durationMs: 700 },
+      { pose: 'point', durationMs: 300 },
+    ]);
+    expect(accepted()).toBe(1);
+    expect(engine.document.strokes).toHaveLength(0);
+
+    const other = setup();
+    other.playback.play([
+      { pose: 'point', durationMs: 300, from: A },
+      { pose: 'thumbs-up', durationMs: 700 },
+    ]);
+    expect(other.accepted()).toBe(0);
+  });
+
   it('draws one smooth stroke while pinching, starting where the pinch started', () => {
     const lock = new InputLock();
     const { engine, playback, cursorAt, log } = setup({ lock });

@@ -85,6 +85,8 @@ export interface HandInputOptions {
   readonly clear: () => void;
   /** Tells the gesture coordinator what gestures mean now. */
   readonly setMode: (mode: ControlMode) => void;
+  /** A thumbs up while nothing else asks for one: accepts a shape suggestion, if one is shown. */
+  readonly onAccept?: () => void;
   readonly lock?: InputLock;
 }
 
@@ -94,6 +96,11 @@ export interface HandMapping {
   readonly region: RegionSettings;
   /** Whether the two-hand transform rotates as well as pans and zooms. */
   readonly twoHandRotation: boolean;
+  /**
+   * AR mode: where the whole camera image is shown in the viewport (CSS px). The image maps
+   * onto it one to one, so the cursor sits on the fingertip; the interaction region is unused.
+   */
+  readonly imageRect?: { x: number; y: number; width: number; height: number };
 }
 
 /** A confirmation (or notice) shown on the canvas, answerable by hand or mouse. */
@@ -248,11 +255,21 @@ export class HandInputController {
       if (hand === undefined) {
         return null;
       }
-      const sample = (point: Vec2): InputSample => ({
-        local: mapToViewport(toDisplayed(point, mapping.mirror), rect, viewport),
-        time,
-        pressure: HAND_PRESSURE,
-      });
+      const image = mapping.imageRect;
+      const sample = (point: Vec2): InputSample => {
+        const displayed = toDisplayed(point, mapping.mirror);
+        return {
+          local:
+            image === undefined
+              ? mapToViewport(displayed, rect, viewport)
+              : {
+                  x: image.x + displayed.x * image.width,
+                  y: image.y + displayed.y * image.height,
+                },
+          time,
+          pressure: HAND_PRESSURE,
+        };
+      };
       return { tip: sample(hand.cursor.filtered), palm: sample(hand.cursor.palm) };
     };
     const primary = pointsOf(control.handId);
@@ -418,7 +435,11 @@ export class HandInputController {
         this.menu.choose(event.since, time);
         break;
       case 'confirm':
-        this.confirmPrompt();
+        if (this.prompt.get() === null) {
+          this.options.onAccept?.();
+        } else {
+          this.confirmPrompt();
+        }
         break;
       case 'cancel':
         this.cancelPrompt();

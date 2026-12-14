@@ -2,6 +2,8 @@ import { shapeOutline } from '../engine/shapes';
 import {
   MAX_LAYERS,
   MAX_LAYER_NAME_LENGTH,
+  MAX_POLYGON_POINTS,
+  MIN_POLYGON_POINTS,
   type BrushKind,
   type Layer,
   type ShapeDescriptor,
@@ -10,6 +12,7 @@ import {
 } from '../engine/types';
 import type { Similarity } from '../math/similarity';
 import type { GridStyle } from '../render/background';
+import { DRAWING_MODES, type DrawingMode } from '../state/drawingMode';
 import { normalizeHexColor } from '../utils/color';
 import { clampZoom } from '../view/viewTransform';
 
@@ -22,7 +25,7 @@ import { clampZoom } from '../view/viewTransform';
  * damaged file. See docs/project-format.md for the specification.
  */
 export const PROJECT_FORMAT = 'aircanvas/project';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 export const PROJECT_FILE_EXTENSION = '.aircanvas.json';
 export const PROJECT_MIME_TYPE = 'application/json';
 
@@ -45,6 +48,8 @@ export interface ProjectCanvasSettings {
   /** The custom background colour (kept even while another preset is chosen). */
   readonly customBackground: string;
   readonly grid: GridStyle;
+  /** Canvas or AR (camera background). Added in format version 2; older files open as canvas. */
+  readonly mode: DrawingMode;
 }
 
 /** A drawing as the application uses it (decoded, validated). */
@@ -61,7 +66,7 @@ export interface Project {
 }
 
 // -----------------------------------------------------------------------------------------------
-// File structure (version 1)
+// File structure (version 2)
 // -----------------------------------------------------------------------------------------------
 
 export interface ProjectFileStroke {
@@ -112,6 +117,9 @@ const roundXY = (value: number): number => round(value, 2);
 
 function roundShape(shape: ShapeDescriptor): ShapeDescriptor {
   const vec = (v: { x: number; y: number }) => ({ x: roundXY(v.x), y: roundXY(v.y) });
+  if (shape.kind === 'polygon') {
+    return { kind: 'polygon', points: shape.points.map(vec) };
+  }
   if (shape.kind === 'line') {
     return { kind: 'line', start: vec(shape.start), end: vec(shape.end) };
   }
@@ -162,6 +170,7 @@ export function encodeProject(project: Project): ProjectFile {
       background: project.canvas.background,
       customBackground: project.canvas.customBackground,
       grid: project.canvas.grid,
+      mode: project.canvas.mode,
     },
     view: {
       scale: project.view.scale,
@@ -222,11 +231,17 @@ function isObject(value: unknown): value is JsonObject {
 export type ProjectMigration = (data: JsonObject) => JsonObject;
 
 /**
- * Migrations keyed by the version they upgrade *from*. Version 1 is the first published format,
- * so there are none yet; when the format changes, the new version gets a migration here and
- * older files keep opening.
+ * Migrations keyed by the version they upgrade *from*; `migrateProject` sets the new version
+ * number after each one. Every old migration is kept, so files of any earlier version open.
+ *
+ * - 1 → 2: version 2 added polygon shapes (triangles and polygons from shape recognition) and
+ *   `canvas.mode` (canvas or AR). Both are additions, so version 1 data is already valid
+ *   version 2 data; the version number still changes so that version 1 readers refuse files
+ *   that may contain polygons, instead of failing on them stroke by stroke.
  */
-export const PROJECT_MIGRATIONS: Readonly<Record<number, ProjectMigration>> = {};
+export const PROJECT_MIGRATIONS: Readonly<Record<number, ProjectMigration>> = {
+  1: (data) => data,
+};
 
 /** Brings data of any supported version up to `current` by applying migrations in sequence. */
 export function migrateProject(
@@ -308,6 +323,29 @@ function readShape(value: unknown, path: string, issues: Issues): ShapeDescripto
     const end = readVec(value.end, `${path}.end`, issues);
     return start === null || end === null ? null : { kind: 'line', start, end };
   }
+  if (value.kind === 'polygon') {
+    const list = value.points;
+    if (
+      !Array.isArray(list) ||
+      list.length < MIN_POLYGON_POINTS ||
+      list.length > MAX_POLYGON_POINTS
+    ) {
+      issues.add(
+        `${path}.points`,
+        `expected ${MIN_POLYGON_POINTS} to ${MAX_POLYGON_POINTS} points`,
+      );
+      return null;
+    }
+    const points: { x: number; y: number }[] = [];
+    for (const [index, entry] of (list as unknown[]).entries()) {
+      const point = readVec(entry, `${path}.points[${index}]`, issues);
+      if (point === null) {
+        return null;
+      }
+      points.push(point);
+    }
+    return { kind: 'polygon', points };
+  }
   if (value.kind === 'rectangle' || value.kind === 'ellipse') {
     const center = readVec(value.center, `${path}.center`, issues);
     let valid = center !== null;
@@ -332,7 +370,7 @@ function readShape(value: unknown, path: string, issues: Issues): ShapeDescripto
         }
       : null;
   }
-  issues.add(`${path}.kind`, 'expected "line", "rectangle" or "ellipse"');
+  issues.add(`${path}.kind`, 'expected "line", "rectangle", "ellipse" or "polygon"');
   return null;
 }
 
@@ -503,6 +541,7 @@ function readCanvas(value: unknown, issues: Issues): ProjectCanvasSettings {
     background: 'dark',
     customBackground: '#24304a',
     grid: 'dots',
+    mode: 'canvas',
   };
   if (value === undefined) {
     return defaults;
@@ -513,6 +552,7 @@ function readCanvas(value: unknown, issues: Issues): ProjectCanvasSettings {
   }
   const background = value.background ?? defaults.background;
   const grid = value.grid ?? defaults.grid;
+  const mode = value.mode ?? defaults.mode;
   const custom =
     typeof value.customBackground === 'string'
       ? normalizeHexColor(value.customBackground)
@@ -528,10 +568,14 @@ function readCanvas(value: unknown, issues: Issues): ProjectCanvasSettings {
   if (custom === null) {
     issues.add('canvas.customBackground', 'expected a hex colour');
   }
+  if (!DRAWING_MODES.includes(mode as DrawingMode)) {
+    issues.add('canvas.mode', `expected one of ${DRAWING_MODES.join(', ')}`);
+  }
   return {
     background: background as BackgroundPresetName,
     grid: grid as GridStyle,
     customBackground: custom ?? defaults.customBackground,
+    mode: DRAWING_MODES.includes(mode as DrawingMode) ? (mode as DrawingMode) : defaults.mode,
   };
 }
 

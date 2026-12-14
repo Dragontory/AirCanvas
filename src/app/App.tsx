@@ -20,6 +20,10 @@ import { createBrowserProjectStorage, type ProjectStorage } from '../project/pro
 import { useEditorStore } from '../state/editorStore';
 import { isStyledTool } from '../state/tools';
 import { createBrowserTrackingSession } from '../tracking/browserSession';
+import { attachArMode } from '../ar/arMode';
+import { previewAspect } from '../components/tracking/previewGeometry';
+import { viewStore } from '../state/viewStore';
+import { toggleArFreeze, toggleDrawingMode } from './drawingModeActions';
 import type { HandTrackingSession } from '../tracking/handTrackingSession';
 import { EngineContext, useEngine } from './engineContext';
 import { ProjectContext, useProjectManager } from './projectContext';
@@ -39,8 +43,30 @@ function Workspace() {
   const save = useCallback(() => {
     void project.save({ forceThumbnail: true });
   }, [project]);
-  useKeyboardShortcuts({ engine, toggleFullscreen: fullscreen.toggle, toggleCamera, save });
+  const toggleMode = useCallback(() => {
+    toggleDrawingMode(tracking);
+  }, [tracking]);
+  useKeyboardShortcuts({
+    engine,
+    toggleFullscreen: fullscreen.toggle,
+    toggleCamera,
+    toggleDrawingMode: toggleMode,
+    toggleArFreeze,
+    save,
+  });
   useProjectPersistence(project);
+
+  // AR mode locks the view onto the camera image; leaving it restores the canvas view.
+  useEffect(
+    () =>
+      attachArMode({
+        editor: useEditorStore,
+        view: viewStore,
+        getAspect: () => previewAspect(tracking.store.getState()),
+        subscribeAspect: (listener) => tracking.store.subscribe(listener),
+      }),
+    [tracking],
+  );
 
   // Picking a drawing tool ends the selection; the hand tool keeps it, so you can pan to inspect.
   useEffect(

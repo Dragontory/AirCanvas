@@ -23,6 +23,7 @@ const ENTRIES: readonly GuideEntry[] = [
     how: 'Hold still',
     action: 'Open the menu: point at an item and pinch',
   },
+  { gesture: 'Thumbs up', how: 'Hold', action: 'Accept a suggested shape' },
 ];
 
 const TWO_HAND_ENTRIES: readonly GuideEntry[] = [

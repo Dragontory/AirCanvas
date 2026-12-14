@@ -1,7 +1,7 @@
 import type { DocumentChange } from '../engine/document';
 import type { ActiveStroke, DrawingEngine } from '../engine/drawingEngine';
 import { strokesBounds } from '../engine/geometry';
-import type { Layer, Stroke } from '../engine/types';
+import type { Layer, ShapeDescriptor, Stroke } from '../engine/types';
 import {
   affineEquals,
   applyAffine,
@@ -33,6 +33,7 @@ import {
   type CanvasSurface,
 } from './layerCompositing';
 import type { ElementSize } from './observeCanvasSize';
+import { traceShape } from './strokePath';
 
 /** Accent colour for selection overlays; mirrors the `--color-accent` design token. */
 export const OVERLAY_ACCENT = '#8a8ff7';
@@ -41,6 +42,13 @@ export const OVERLAY_ACCENT = '#8a8ff7';
 export interface ViewSource {
   getView(): Similarity;
   subscribe(listener: () => void): () => void;
+}
+
+/** A shape previewed over the drawing (shape recognition), in world units. */
+export interface ShapePreview {
+  readonly shape: ShapeDescriptor;
+  readonly color: string;
+  readonly width: number;
 }
 
 /** A rectangle in screen (CSS pixel) coordinates. */
@@ -168,6 +176,7 @@ export class CanvasRenderer {
   private renderOptions: StrokeRenderOptions = DEFAULT_RENDER_OPTIONS;
   private marquee: ScreenRect | null = null;
   private hoverStrokeId: string | null = null;
+  private suggestion: ShapePreview | null = null;
 
   private stats: RenderStats = {
     fullRebakes: 0,
@@ -243,6 +252,14 @@ export class CanvasRenderer {
   setMarquee(marquee: ScreenRect | null): void {
     this.marquee = marquee;
     this.requestRender();
+  }
+
+  /** A recognised shape offered for a stroke, drawn as a dashed preview, or `null` to hide it. */
+  setShapePreview(preview: ShapePreview | null): void {
+    if (preview !== this.suggestion) {
+      this.suggestion = preview;
+      this.requestRender();
+    }
   }
 
   setHoverStroke(id: string | null): void {
@@ -631,6 +648,26 @@ export class CanvasRenderer {
         context.stroke();
         context.restore();
       }
+    }
+
+    if (this.suggestion !== null) {
+      // The shape at the stroke's own width, faint, under a dashed outline of its path.
+      setContextTransform(context, device);
+      context.save();
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      context.beginPath();
+      traceShape(context, this.suggestion.shape);
+      context.globalAlpha = 0.35;
+      context.strokeStyle = this.suggestion.color;
+      context.lineWidth = this.suggestion.width;
+      context.stroke();
+      context.globalAlpha = 1;
+      context.strokeStyle = OVERLAY_ACCENT;
+      context.lineWidth = 2 / scale;
+      context.setLineDash([6 / scale, 4 / scale]);
+      context.stroke();
+      context.restore();
     }
 
     if (this.marquee !== null) {

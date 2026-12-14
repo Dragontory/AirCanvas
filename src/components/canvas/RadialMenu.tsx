@@ -1,14 +1,18 @@
 import {
+  Aperture,
   CircleDot,
   CornerUpLeft,
   Frame,
   Layers,
   Maximize,
   Palette,
+  PencilLine,
+  Play,
   Plus,
   Redo2,
   RotateCcw,
   Shapes,
+  Snowflake,
   Trash2,
   Undo2,
   X,
@@ -41,6 +45,10 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   fit: Maximize,
   reset: RotateCcw,
   clear: Trash2,
+  freeze: Snowflake,
+  resume: Play,
+  'mode-ar': Aperture,
+  'mode-canvas': PencilLine,
 };
 
 interface RadialMenuProps {

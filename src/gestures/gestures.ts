@@ -80,6 +80,6 @@ export const INTERACTION_STATE_LABELS: Readonly<Record<InteractionState, string>
   adjusting: 'Brush size',
   'menu-open': 'Menu',
   selecting: 'Selecting',
-  confirming: 'Confirm clear',
+  confirming: 'Confirming',
   'tracking-lost': 'Tracking lost',
 };

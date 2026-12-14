@@ -28,7 +28,7 @@ interface Stroke {
   width: number; // world units
   opacity: number; // [0, 1]
   points: StrokePoint[]; // freehand samples, or a shape's sampled outline
-  shape?: ShapeDescriptor; // exact geometry for line / rectangle / ellipse strokes
+  shape?: ShapeDescriptor; // exact geometry for line / rectangle / ellipse / polygon strokes
 }
 
 interface Layer {
@@ -47,7 +47,8 @@ type ShapeDescriptor =
       halfWidth: number;
       halfHeight: number;
       rotation: number; // radians
-    };
+    }
+  | { kind: 'polygon'; points: Vec2[] }; // 3–64 vertices, closed (from shape recognition)
 ```
 
 Why vectors and not pixels:
@@ -66,8 +67,10 @@ is undoable, replayable and resolution-independent like any other edit.
 
 **Shapes are strokes too.** A rectangle is a pen stroke whose `shape` holds the exact geometry and
 whose `points` hold a sampled outline: 4 corners for a rectangle, 64 samples for an ellipse, the
-two endpoints for a line. Rendering uses the exact geometry (true `ellipse()` arcs, mitred
-rectangle corners). Hit testing, bounds and selection use the outline, so every tool that works
+two endpoints for a line, the vertices for a polygon. Rendering uses the exact geometry (true
+`ellipse()` arcs, mitred rectangle and polygon corners). Polygons are not a drawing tool: they
+come from [shape recognition](shape-recognition.md), which can replace a freehand stroke with a
+shape stroke. Hit testing, bounds and selection use the outline, so every tool that works
 on strokes works on shapes without special cases.
 
 ### Layers
@@ -186,6 +189,13 @@ The view state is in a framework-agnostic Zustand store (`src/state/viewStore.ts
 and the input layer read it imperatively, and React components subscribe only to the values
 they show (the zoom percentage and the rotation in degrees). Panning therefore never re-renders
 the inspector or the tool rail.
+
+**View lock (AR mode).** `lockView(transform)` fixes the view and remembers the previous one;
+while locked, every user operation (`panBy`, `zoomBy`, `zoomTo`, `rotateBy`, `stepRotation`,
+`resetRotation`, `resetView`, `fitTo`) is ignored, and `setTransform` (used when a drawing is
+opened) updates only the remembered view. `unlockView()` returns to the remembered view.
+`selectDrawingView` is the view that belongs to the drawing (the remembered one while locked);
+autosave stores that. See [ar-mode.md](ar-mode.md#2-geometry-the-ar-frame-and-the-locked-view).
 
 ## 3. Input (`src/input/toolSessions.ts`, `canvasInput.ts`, `handInput.ts`)
 
@@ -374,6 +384,7 @@ Edits are **commands** with exact inverses (`apply` / `revert`), managed by a li
 | `DeleteLayerCommand`   | remove the layer's strokes, then the layer                | re-insert the layer, then its strokes at their indices   |
 | `EditLayerCommand`     | set name and/or opacity                                   | restore only the properties it changed                   |
 | `MoveLayerCommand`     | move a layer to a stacking index                          | move it back                                             |
+| `ReplaceStrokeCommand` | replace a stroke by a new one with the same id            | restore the **original object**                          |
 
 - **Merging.** A command may absorb the next one (`Command.merge`). Opacity changes of the same
   layer less than 1 s apart merge, so dragging the opacity slider through fifty values is undone
@@ -389,6 +400,10 @@ Edits are **commands** with exact inverses (`apply` / `revert`), managed by a li
 - **Moves revert to the originals** rather than applying the opposite offset. Floating-point
   `(x + d) − d` is not always `x`, so after 1,000 undo/redo cycles a move still restores the
   identical stroke objects. A unit test checks this.
+- **Converting a stroke to a shape** (`engine.convertToShape(id, shape, label)`, used by shape
+  recognition) is a `ReplaceStrokeCommand`. The replacement keeps id, layer, style and start
+  time, so selection, layer order and paint order are unchanged. It is refused while drawing or
+  moving, for erasers and existing shapes, and on locked or hidden layers.
 - **Arrow-key nudges** move by 1 screen pixel (10 with Shift) in screen directions. The offset is
   converted to world units with the inverse view's linear part, so the arrow keys move what
   you see in the direction you see it, at any zoom or rotation.
@@ -520,7 +535,11 @@ grid colour is chosen from the background's luminance.
 - **Transient strokes** (being moved or about to be stroke-erased) are drawn above every layer
   for the duration of the edit, with their layer's opacity applied per stroke.
 - **Overlays** use a line width of `1.5 / s` world units, so outlines stay 1.5 px on screen at any
-  zoom. The selection's bounding box is drawn in device space with a dashed line.
+  zoom. The selection's bounding box is drawn in device space with a dashed line. A shape
+  suggestion (`setShapePreview`) is drawn as the shape at the stroke's width (35% opacity) under
+  a 2 px dashed accent outline.
+- **Transparent background (AR mode).** With background colour `null` and no grid, the canvas
+  stays transparent where there is no ink, so the camera `<video>` behind it shows through.
 - **Backing store.** Sized to `css × devicePixelRatio` and capped at 16.7 MP (Safari's canvas
   limit). Monitor DPR changes are detected through a `(resolution: Ndppx)` media query.
 

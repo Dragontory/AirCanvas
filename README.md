@@ -8,22 +8,25 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 7 of 11.** The 2D drawing studio works with
-> mouse, pen and touch, with **layers**, **automatic saving in the browser** (a reload reopens
-> your drawing) and **PNG, transparent PNG, SVG and project-file export**. The webcam pipeline
-> tracks up to two hands locally, and you can **draw, erase, pan, change tools and colours, undo
-> and clear without touching the computer**: pinch to draw, two fingers to erase, fist to pan, an
-> open palm for the radial menu, two pinching hands to pan, zoom and rotate. The gesture engine
-> has been verified with real MediaPipe fixtures and synthetic gesture recordings, **not yet with
-> a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what exists and what is next.
+> **Project status: early development, iteration 8 of 11.** The 2D drawing studio works with
+> mouse, pen and touch, with **layers**, **automatic saving in the browser** and **PNG, SVG and
+> project-file export**. The webcam pipeline tracks up to two hands locally, and you can **draw,
+> erase, pan, change tools and colours, undo and clear without touching the computer**. New in
+> iteration 8: an **AR mode** that draws over your live camera image (screen-anchored ink,
+> freeze, composite export) and optional **smart shapes** that offer to turn a rough circle,
+> rectangle, triangle, polygon or line into a clean one. Hand gestures and AR mode have been
+> verified with real MediaPipe fixtures, still photos played as a fake camera and synthetic
+> recordings, **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what
+> exists and what is next.
 
-![AirCanvas in iteration 7: a drawing named Harbour study, marked Saved in the top bar, with blue waves on one layer crossing a coral band on a half-transparent, locked layer below, and the Layers panel listing Waves and Layer 1 at 50%](docs/images/workspace-iteration-7.png)
+![AirCanvas in iteration 8, AR mode: a camera image of two open hands at half opacity with the tracked hand skeletons drawn over them, white freehand ink and a clean circle and rectangle on top, the Live / Freeze chip at the top left, and the AR camera section of the inspector with video opacity at 50%](docs/images/workspace-iteration-8.png)
 
-<sub>Screenshot of the running application (iteration 7, headless Chromium, 1440×860, drawn with
-scripted mouse input). The waves are on the layer "Waves"; the coral band is on "Layer 1", locked
-and at 50% opacity. A pixel eraser on "Waves" cut the vertical blue line where it crosses the band
-and left the band itself untouched. Earlier screenshots of the hand-tracking features are in
-[docs/images](docs/images).</sub>
+<sub>Screenshot of the running application (iteration 8, headless Chromium, 1440×860). The "camera"
+is Chromium's fake camera playing one of MediaPipe's Apache-2.0 test photos, so tracking ran on a
+still image; no person or physical webcam was involved. The smooth circle and the rectangle were
+drawn earlier in Canvas mode as rough mouse strokes and converted by smart shapes (the rectangle
+is cut off at the right edge); the wobbly circle and the wave were drawn over the camera image and
+left freehand. Earlier screenshots are in [docs/images](docs/images).</sub>
 
 ## Features
 
@@ -38,6 +41,16 @@ and left the band itself untouched. Earlier screenshots of the hand-tracking fea
   and opacity. The eraser has pixel and whole-stroke modes.
 - **Shapes:** line, rectangle and ellipse. Shift constrains (square, circle, 15° lines) and Alt
   draws from the centre. Shapes render as exact geometry at any zoom.
+- **Smart shapes** (optional, off by default): after you draw something close to a line,
+  circle, ellipse, rectangle, triangle or polygon, a dashed preview offers the clean shape.
+  `Enter`, **Convert** or a thumbs up accepts it as one undoable step; `Esc`, **Keep** or simply
+  drawing on keeps your stroke. Low, Medium and High sensitivity; spirals, waves, scribbles and
+  stars are left alone. Details: [docs/shape-recognition.md](docs/shape-recognition.md).
+- **AR mode:** switch **Canvas | AR** in the top bar (or `A`) to draw over your live, mirrored
+  camera image, with adjustable video opacity and an optional hand skeleton. **Freeze** the image
+  (`Shift+F`) to keep drawing over a still. The ink is **screen-anchored**: it stays where you
+  drew it on the screen and does not follow objects when the camera moves. Export **Camera and
+  drawing** (composite PNG) or **Drawing only**. Details: [docs/ar-mode.md](docs/ar-mode.md).
 - **Selection:** click, Shift-click and marquee selection with hover highlight, drag to move,
   arrow-key nudging, Delete and select all. Every edit is undoable.
 - **Canvas appearance:** dark, light, transparent or custom background, and a dots, lines or
@@ -60,7 +73,7 @@ and left the band itself untouched. Earlier screenshots of the hand-tracking fea
   delete, or import a project file. Damaged or unsupported files are rejected with a list of
   what is wrong.
 - **Export** (`Ctrl+Shift+E`): PNG at 1×, 2× or 4×, transparent PNG, SVG (vector paths, one group
-  per layer) and the editable project file (versioned JSON, documented in
+  per layer), in AR mode a camera-and-drawing composite, and the editable project file (versioned JSON, documented in
   [docs/project-format.md](docs/project-format.md)).
 - **Colour:** a curated palette, the system colour picker, hex entry and recent colours.
 - **Fast rendering:** committed strokes are cached in three layer caches (below, active, above),
@@ -115,7 +128,7 @@ and left the band itself untouched. Earlier screenshots of the hand-tracking fea
 | Two fingers | Index and middle up, hold 200 ms | Erase, with the eraser's size and mode                      |
 | Fist        | Close your hand, hold 120 ms     | Grab and pan the canvas                                     |
 | Open palm   | All fingers up, held still 0.7 s | Open the radial menu: point at an item, pinch to choose     |
-| Thumbs up   | Thumb up, fingers folded, hold   | Confirm (clearing the canvas)                               |
+| Thumbs up   | Thumb up, fingers folded, hold   | Confirm (clearing the canvas), or accept a suggested shape  |
 | Fist        | (while asked to confirm)         | Cancel                                                      |
 
 #### Radial menu and two hands (iteration 6)
@@ -127,8 +140,9 @@ and left the band itself untouched. Earlier screenshots of the hand-tracking fea
 | Both palms open, hold 1 s       | Ask to clear the canvas (thumbs up clears, fist cancels)        |
 
 - **Radial menu:** opens at your fingertip and stays on screen. Pen, Colour (12 swatches), Redo,
-  Size (six presets), Canvas (zoom, fit, reset, clear, layers: new layer or switch layer),
-  Tools (every other tool), Undo, Eraser.
+  Size (six presets), Canvas (zoom, fit, reset, clear, AR mode, layers: new layer or switch
+  layer; in AR mode freeze/resume instead of the view items), Tools (every other tool), Undo,
+  Eraser.
   Items are chosen by direction, so a small movement is enough; the centre goes back or closes.
   It also works with the mouse, and closes with Escape, after 12 s idle or when your hand leaves.
 - **Drawing hand:** right or left (Hand tracking → Gestures). With both hands in view, that hand
@@ -158,8 +172,8 @@ and left the band itself untouched. Earlier screenshots of the hand-tracking fea
 
 ### Planned
 
-AR drawing over the webcam feed · smart shape recognition · 3D spatial drawing and GLB export ·
-replay and timelapse · settings and calibration wizard · performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
+3D spatial drawing and GLB export · replay and timelapse · settings and calibration wizard ·
+performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start
 
@@ -255,36 +269,61 @@ also adjusts the **Erase hold**, the **Menu hold**, the **Drawing hand** (right 
 **Rotate with two hands**, and the **Reach** of the interaction region; smaller means less arm
 movement. Mouse and hands can both be used, but only one at a time acts on the canvas.
 
+### AR mode
+
+Click **AR** in the top bar (or press `A`). The camera starts if it is off, and your camera image
+fills the canvas area, mirrored like the preview. Draw over it with the mouse or with your hands:
+in AR mode the hand cursor sits exactly on your fingertip in the image. The view is fixed to the
+image (no zooming or panning); **Canvas** brings back your canvas view. The **AR camera** section
+of the inspector sets the video opacity and shows the hand skeleton. **Freeze** (`Shift+F`, the
+chip at the top left, or the gesture menu) holds the current image so you can keep drawing over
+a still; frozen images are kept in memory only and never saved. The export dialog then offers
+**Camera and drawing** and **Drawing only**.
+
+Ink in AR mode is anchored to the screen, not to the scene: if you move the camera, the image
+moves under your drawing.
+
+### Smart shapes
+
+Turn on **Suggest shapes** in the Properties tab. Draw a rough circle, rectangle, triangle,
+polygon or straight line; when it is recognised, a dashed preview and a chip appear. Press
+`Enter`, click **Convert** or hold a thumbs up to replace your stroke with the clean shape (undo
+brings your stroke back). Press `Esc`, click **Keep**, or just keep drawing to leave it as it
+is. **Sensitivity** decides how rough a shape may be.
+
 ### Keyboard shortcuts
 
-| Action                              | Windows / Linux                  | macOS              |
-| ----------------------------------- | -------------------------------- | ------------------ |
-| Select / Hand                       | `V` / `H`                        | same               |
-| Pen / Pencil / Marker / Highlighter | `P` / `N` / `M` / `I`            | same               |
-| Eraser                              | `E`                              | same               |
-| Line / Rectangle / Ellipse          | `L` / `R` / `O`                  | same               |
-| Pan with any tool                   | hold `Space`, or middle-drag     | same               |
-| Decrease / increase size            | `[` / `]`                        | same               |
-| Undo                                | `Ctrl+Z`                         | `⌘Z`               |
-| Redo                                | `Ctrl+Shift+Z` or `Ctrl+Y`       | `⌘⇧Z` or `⌘Y`      |
-| Select all                          | `Ctrl+A`                         | `⌘A`               |
-| Delete selection                    | `Delete` / `Backspace`           | `⌫`                |
-| Nudge selection (Shift: 10 px)      | arrow keys                       | same               |
-| Clear canvas (confirms)             | `Ctrl+Delete` / `Ctrl+Backspace` | `⌘⌫`               |
-| Save now                            | `Ctrl+S`                         | `⌘S`               |
-| Drawings (new, open, import)        | `Ctrl+O`                         | `⌘O`               |
-| Export                              | `Ctrl+Shift+E`                   | `⌘⇧E`              |
-| Cancel current action, or deselect  | `Esc`                            | `Esc`              |
-| Zoom in / out                       | `Ctrl+=` / `Ctrl+-`              | `⌘=` / `⌘-`        |
-| Zoom at cursor                      | `Ctrl` + wheel, or pinch         | `⌘` + wheel        |
-| Rotate canvas 15°                   | `,` / `.`, or `Alt` + wheel      | same / `⌥` + wheel |
-| Reset view (100%, no rotation)      | `Ctrl+0`                         | `⌘0`               |
-| Zoom to fit drawing                 | `Shift+1`                        | `⇧1`               |
-| Toggle side panel                   | `Ctrl+\`                         | `⌘\`               |
-| Start / stop the camera             | `C`                              | same               |
-| Show / hide the gesture guide       | `G`                              | same               |
-| Toggle fullscreen                   | `F`                              | `F`                |
-| Shortcut reference                  | `?`                              | `?`                |
+| Action                                | Windows / Linux                  | macOS              |
+| ------------------------------------- | -------------------------------- | ------------------ |
+| Select / Hand                         | `V` / `H`                        | same               |
+| Pen / Pencil / Marker / Highlighter   | `P` / `N` / `M` / `I`            | same               |
+| Eraser                                | `E`                              | same               |
+| Line / Rectangle / Ellipse            | `L` / `R` / `O`                  | same               |
+| Pan with any tool                     | hold `Space`, or middle-drag     | same               |
+| Decrease / increase size              | `[` / `]`                        | same               |
+| Undo                                  | `Ctrl+Z`                         | `⌘Z`               |
+| Redo                                  | `Ctrl+Shift+Z` or `Ctrl+Y`       | `⌘⇧Z` or `⌘Y`      |
+| Select all                            | `Ctrl+A`                         | `⌘A`               |
+| Delete selection                      | `Delete` / `Backspace`           | `⌫`                |
+| Nudge selection (Shift: 10 px)        | arrow keys                       | same               |
+| Clear canvas (confirms)               | `Ctrl+Delete` / `Ctrl+Backspace` | `⌘⌫`               |
+| Save now                              | `Ctrl+S`                         | `⌘S`               |
+| Drawings (new, open, import)          | `Ctrl+O`                         | `⌘O`               |
+| Export                                | `Ctrl+Shift+E`                   | `⌘⇧E`              |
+| Cancel current action, or deselect    | `Esc`                            | `Esc`              |
+| Zoom in / out                         | `Ctrl+=` / `Ctrl+-`              | `⌘=` / `⌘-`        |
+| Zoom at cursor                        | `Ctrl` + wheel, or pinch         | `⌘` + wheel        |
+| Rotate canvas 15°                     | `,` / `.`, or `Alt` + wheel      | same / `⌥` + wheel |
+| Reset view (100%, no rotation)        | `Ctrl+0`                         | `⌘0`               |
+| Zoom to fit drawing                   | `Shift+1`                        | `⇧1`               |
+| Toggle side panel                     | `Ctrl+\`                         | `⌘\`               |
+| Start / stop the camera               | `C`                              | same               |
+| Canvas / AR mode                      | `A`                              | same               |
+| Freeze / resume the camera image (AR) | `Shift+F`                        | `⇧F`               |
+| Accept / keep a suggested shape       | `Enter` / `Esc`                  | same               |
+| Show / hide the gesture guide         | `G`                              | same               |
+| Toggle fullscreen                     | `F`                              | `F`                |
+| Shortcut reference                    | `?`                              | `?`                |
 
 While drawing a shape, hold `Shift` to constrain it and `Alt` (`⌥`) to draw from the centre.
 
@@ -305,6 +344,11 @@ flowchart LR
   Session -- "gesture events + cursor" --> HandInput["Hand input<br/>region mapping · stroke conditioner"]
   HandInput --> Engine
   HandInput --> View
+  Pointer -- "committed stroke" --> Shapes["Shape suggestions<br/>recogniser · preview"]
+  HandInput -- "committed stroke" --> Shapes
+  Shapes -- "convert (undoable)" --> Engine
+  Camera -- "video" --> AR["AR mode<br/>backdrop · freeze · view lock"]
+  AR --> View
   Engine["Drawing engine<br/>layers · document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · layer caches · previews · overlays"]
   Engine -- "changes" --> Projects["Project manager<br/>autosave · recovery · export"]
   Projects <--> DB[("IndexedDB")]
@@ -338,6 +382,8 @@ src/
   engine/      Layers and strokes, brushes, shapes, hit testing, commands, history, selection
   render/      Canvas renderer, layer compositing, background/grid, paths, pencil texture,
                HiDPI sizing
+  recognition/ Shape recognition: fits, classifier, suggestions, synthetic strokes, benchmark
+  ar/          AR mode: frame geometry, view lock, freeze, composite export
   project/     Project format and validation, IndexedDB storage, autosave and recovery,
                PNG/SVG export
   input/       Tool sessions shared by mouse and hands; pointer and wheel input; hand input;
@@ -354,22 +400,24 @@ src/
   hooks/       Fullscreen, keyboard shortcuts, draft inputs, saving on page hide/close
   test/        Test setup, canvas stub, fake camera and worker, synthetic and real hand fixtures
 docs/          Technical documentation; benchmarks/ holds generated results
-scripts/       setup-model.mjs (model download with checksum), bench-filters.mjs (benchmark)
+scripts/       setup-model.mjs (model download with checksum), bench-filters.mjs and
+               bench-shapes.mjs (generated benchmarks)
 vite/          Vite plugin serving the MediaPipe WASM runtime locally
 ```
 
 ## Development
 
-| Script                  | Purpose                                                            |
-| ----------------------- | ------------------------------------------------------------------ |
-| `npm run dev`           | Start the dev server with hot reload                               |
-| `npm run setup:model`   | Download and verify the hand model                                 |
-| `npm run bench:filters` | Regenerate the synthetic filter benchmark (`-- --check` to verify) |
-| `npm test`              | Run the test suite once                                            |
-| `npm run test:watch`    | Run tests in watch mode                                            |
-| `npm run check`         | Typecheck, lint, format check and tests                            |
-| `npm run build`         | Typecheck and build to `dist/`                                     |
-| `npm run format`        | Format all files with Prettier                                     |
+| Script                  | Purpose                                                             |
+| ----------------------- | ------------------------------------------------------------------- |
+| `npm run dev`           | Start the dev server with hot reload                                |
+| `npm run setup:model`   | Download and verify the hand model                                  |
+| `npm run bench:filters` | Regenerate the synthetic filter benchmark (`-- --check` to verify)  |
+| `npm run bench:shapes`  | Regenerate the shape-recognition benchmark (`-- --check` to verify) |
+| `npm test`              | Run the test suite once                                             |
+| `npm run test:watch`    | Run tests in watch mode                                             |
+| `npm run check`         | Typecheck, lint, format check and tests                             |
+| `npm run build`         | Typecheck and build to `dist/`                                      |
+| `npm run format`        | Format all files with Prettier                                      |
 
 ## Documentation
 
@@ -384,6 +432,10 @@ vite/          Vite plugin serving the MediaPipe WASM runtime locally
   corners, RDP, benchmark methodology and caveats ([generated results](docs/benchmarks/filter-benchmark.md))
 - [Gesture recognition](docs/gesture-recognition.md): features, classifier, hysteresis, state
   machine and timing, tracking loss, mirror mapping and interaction region, limitations
+- [Shape recognition](docs/shape-recognition.md): fits, classifier, thresholds, suggestion UI,
+  limitations ([generated results](docs/benchmarks/shape-recognition.md))
+- [AR mode](docs/ar-mode.md): screen anchoring, frame geometry and view lock, hands in AR,
+  freeze, export
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
 - [Roadmap](ROADMAP.md): iteration plan and progress
 
@@ -395,10 +447,21 @@ Google about once a minute); AirCanvas blocks it inside the tracking worker and 
 `connect-src 'self'` Content-Security-Policy, and shows the number of blocked requests in the
 panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
 Drawings are stored in your browser's IndexedDB and leave it only when you export them.
+In AR mode, frozen camera images stay in memory and are never saved; a camera image is written to
+a file only when you choose the **Camera and drawing** export.
 Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
-## Known limitations (iteration 7)
+## Known limitations (iteration 8)
 
+- **AR mode is screen-anchored.** Ink stays where it was drawn on the screen; nothing tracks
+  the scene, so if the camera moves the image moves under the drawing. AR mode has been tried
+  only with Chromium's fake camera (still photos), **not with a physical webcam**, so the delay
+  between the live video and the hand cursor is unmeasured.
+- **Smart shapes were tuned on synthetic strokes.** The thresholds come from generated strokes
+  with controlled wobble ([results](docs/benchmarks/shape-recognition.md)); they have not been
+  measured on a corpus of real mouse, pen or hand-drawn shapes. Suggestions are off by default
+  and never applied without confirmation. Stars, arrows and other concave outlines are not
+  recognised, and a very rough rectangle may be offered as a quadrilateral.
 - **Gestures have not been tried in front of a physical webcam yet.** The classifier was checked
   against real MediaPipe output for five photos, but none of them shows a pinch. The pinch
   thresholds come from hand geometry and may need adjusting with **Pinch sensitivity**. The menu

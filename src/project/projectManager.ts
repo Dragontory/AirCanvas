@@ -9,7 +9,11 @@ import {
   useEditorStore,
   type EditorStore,
 } from '../state/editorStore';
-import { viewStore as globalViewStore, type ViewStore } from '../state/viewStore';
+import {
+  selectDrawingView,
+  viewStore as globalViewStore,
+  type ViewStore,
+} from '../state/viewStore';
 import { renderThumbnail } from './exportRaster';
 import type { ExportScene } from './exportScene';
 import {
@@ -170,13 +174,15 @@ export class ProjectManager {
           state.drawingName !== previous.drawingName ||
           state.backgroundPreset !== previous.backgroundPreset ||
           state.customBackground !== previous.customBackground ||
-          state.grid !== previous.grid
+          state.grid !== previous.grid ||
+          state.mode !== previous.mode
         ) {
           this.contentChanged();
         }
       }),
       this.view.subscribe((state, previous) => {
-        if (state.transform !== previous.transform) {
+        // AR mode fixes the view; only the drawing's own (canvas) view is saved.
+        if (selectDrawingView(state) !== selectDrawingView(previous)) {
           this.viewChanged();
         }
       }),
@@ -280,6 +286,7 @@ export class ProjectManager {
           background: editor.backgroundPreset,
           customBackground: editor.customBackground,
           grid: editor.grid,
+          mode: editor.mode,
         },
         view: IDENTITY_SIMILARITY,
         activeLayerId: DEFAULT_LAYER.id,
@@ -376,8 +383,9 @@ export class ProjectManager {
         background: editor.backgroundPreset,
         customBackground: editor.customBackground,
         grid: editor.grid,
+        mode: editor.mode,
       },
-      view: this.view.getState().transform,
+      view: selectDrawingView(this.view.getState()),
       activeLayerId: this.engine.activeLayerId,
       layers: this.engine.layers,
       strokes: this.engine.document.strokes,
@@ -475,6 +483,7 @@ export class ProjectManager {
         backgroundPreset: project.canvas.background,
         customBackground: project.canvas.customBackground,
         grid: project.canvas.grid,
+        mode: project.canvas.mode,
       });
       this.view.getState().setTransform(project.view);
     } finally {

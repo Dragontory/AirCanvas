@@ -67,6 +67,8 @@ flowchart LR
       Engine["Drawing engine<br/>layers · document · commands · history · selection"]
       Renderer["Canvas renderer<br/>background · layer caches · previews · overlays"]
       Projects["Project manager<br/>autosave · recovery · import · export"]
+      Shapes["Shape suggestions<br/>recogniser · preview · accept"]
+      AR["AR mode<br/>view lock · backdrop video · freeze"]
     end
     subgraph Worker["Web Worker"]
       Tracker["MediaPipe Hand Landmarker<br/>WASM (CPU) or WebGL (GPU)"]
@@ -94,6 +96,13 @@ flowchart LR
   Store -- "name · canvas settings" --> Projects
   Projects <--> Storage
   Projects --> Files
+  Pointer -- "committed stroke" --> Shapes
+  Hands -- "committed stroke" --> Shapes
+  Shapes -- "convertToShape" --> Engine
+  Shapes -- "dashed preview" --> Renderer
+  Store -- "mode" --> AR
+  AR -- "lock / unlock" --> View
+  Camera -- "MediaStream" --> AR
 ```
 
 ## 4. Module boundaries
@@ -136,6 +145,12 @@ src/
                the HandTrackingSession that ties camera, worker and hands/ together, stats,
                recording playback and the network guard. No React.
   state/       Zustand stores for UI-level editor state and the view, tool model, observables.
+  recognition/ Shape recognition: least-squares and moment fits, the classifier (line, circle,
+               ellipse, rectangle, triangle, polygon) with sensitivity thresholds, the suggestion
+               controller, synthetic strokes and the generated benchmark. Depends on math/,
+               signal/ (RDP) and engine/ types; no DOM, no React.
+  ar/          AR mode: frame geometry (pure), the view-lock controller, the freeze store and video
+               registry, composite export. No React.
   hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, page lifecycle → saving).
   app/         Composition root: App, engine/project/tracking contexts, keyboard shortcut table,
                the hand menu tree.
@@ -165,6 +180,12 @@ Dependency rules:
   devices, worker factory, frame source, clock, bitmap factory) through constructors, so the whole
   tracking pipeline runs in unit tests with fakes and no camera. `browserSession.ts` is the only
   place that wires in the real browser objects.
+- `recognition/` never edits the document itself: `ShapeSuggestions` offers a result and, when
+  accepted, calls `engine.convertToShape`, one undoable command. Tool sessions report committed
+  strokes through `onStrokeCommitted`, so mouse and hand strokes are analysed the same way.
+- AR mode changes no engine or renderer code paths: the renderer gets a transparent background,
+  `viewStore` is locked by `ar/arMode.ts`, and the camera image is a `<video>` element behind
+  the canvas. Hand input receives the image's screen rectangle (`HandMapping.imageRect`).
 - Input adapters call the engine's public API (`beginStroke`, `addPoint`, `beginShape`,
   `setSelection`, `beginMove`, …) and a small `ViewController` interface (`panBy`, `zoomBy`,
   `rotateBy`). They never mutate the document directly. Hand input uses the same seams, and
@@ -172,24 +193,28 @@ Dependency rules:
 
 ## 5. State ownership
 
-| State                                                            | Owner                                                                     | Why                                                               |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`                                                           | High-volume data; must not cause React renders                    |
-| Layers and the active layer                                      | `DrawingEngine` (published in the snapshot)                               | Part of the document; the Layers panel re-renders only on change  |
-| Open drawing id, save status, recent drawings, notices           | `ProjectManager.store`                                                    | Discrete; React subscribes with selectors                         |
-| Stored drawings                                                  | IndexedDB (`summaries`, `files`)                                          | Survives reloads and crashes; see `project-format.md`             |
-| View transform (zoom, pan, rotation), viewport size              | `viewStore`                                                               | Changes at input rate; renderer reads it imperatively             |
-| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`                                                             | UI state shared across components; selector-based subscriptions   |
-| Pointer position readout                                         | `pointerReadout`                                                          | Updated at input rate; written straight to the DOM                |
-| Canvas pixels                                                    | `CanvasRenderer`                                                          | Imperative, cached, driven by engine, view and background changes |
-| Camera, tracker, preferences, recording, playback status         | `HandTrackingSession.store`                                               | Discrete changes; React subscribes with selectors                 |
-| Latest analysed hands (per camera frame)                         | `session.frame` (`LiveValue`)                                             | Camera rate; the overlay redraws on rAF, panels sample at 4–10 Hz |
-| Gesture state of both hands, roles, control mode                 | `ControlCoordinator` in the session, published as `frame.control`         | One coordinator for camera and playback; consumers only read it   |
-| Gesture settings, interaction region                             | `HandTrackingSession.store` (preferences)                                 | Discrete; read by the session and the hand input controller       |
-| Active hand tool session, held-back samples, hand cursor         | `HandInputController` (`cursor` is a `LiveValue`)                         | Camera rate; the cursor layer redraws on change, no React renders |
-| Two-hand transform anchor, brush-size anchor                     | `HandInputController`                                                     | Gesture-local; the view itself stays in `viewStore`               |
-| Radial menu (open level, target), clear prompt                   | `RadialMenuController.state`, `HandInputController.prompt` (`LiveValue`s) | Change at UI rate; React renders them via `useLiveValue`          |
-| Gesture guide open                                               | `editorStore`                                                             | UI state toggled by the top bar and `G`                           |
+| State                                                            | Owner                                                                     | Why                                                                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`                                                           | High-volume data; must not cause React renders                               |
+| Layers and the active layer                                      | `DrawingEngine` (published in the snapshot)                               | Part of the document; the Layers panel re-renders only on change             |
+| Open drawing id, save status, recent drawings, notices           | `ProjectManager.store`                                                    | Discrete; React subscribes with selectors                                    |
+| Stored drawings                                                  | IndexedDB (`summaries`, `files`)                                          | Survives reloads and crashes; see `project-format.md`                        |
+| View transform (zoom, pan, rotation), viewport size              | `viewStore`                                                               | Changes at input rate; renderer reads it imperatively                        |
+| View lock (AR) and the remembered canvas view                    | `viewStore.lock`, set by `ar/arMode.ts`                                   | User view changes are ignored while locked; saving reads `selectDrawingView` |
+| Drawing mode, AR video opacity, skeleton, smart-shape settings   | `editorStore` (mode also saved in the project)                            | UI state; the mode belongs to the drawing                                    |
+| Frozen AR camera still                                           | `arStore` (memory only)                                                   | Never persisted: camera images stay out of storage                           |
+| Pending shape suggestion                                         | `ShapeSuggestions.current` (`LiveValue`)                                  | One at a time; withdrawn on any change to its stroke                         |
+| Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`                                                             | UI state shared across components; selector-based subscriptions              |
+| Pointer position readout                                         | `pointerReadout`                                                          | Updated at input rate; written straight to the DOM                           |
+| Canvas pixels                                                    | `CanvasRenderer`                                                          | Imperative, cached, driven by engine, view and background changes            |
+| Camera, tracker, preferences, recording, playback status         | `HandTrackingSession.store`                                               | Discrete changes; React subscribes with selectors                            |
+| Latest analysed hands (per camera frame)                         | `session.frame` (`LiveValue`)                                             | Camera rate; the overlay redraws on rAF, panels sample at 4–10 Hz            |
+| Gesture state of both hands, roles, control mode                 | `ControlCoordinator` in the session, published as `frame.control`         | One coordinator for camera and playback; consumers only read it              |
+| Gesture settings, interaction region                             | `HandTrackingSession.store` (preferences)                                 | Discrete; read by the session and the hand input controller                  |
+| Active hand tool session, held-back samples, hand cursor         | `HandInputController` (`cursor` is a `LiveValue`)                         | Camera rate; the cursor layer redraws on change, no React renders            |
+| Two-hand transform anchor, brush-size anchor                     | `HandInputController`                                                     | Gesture-local; the view itself stays in `viewStore`                          |
+| Radial menu (open level, target), clear prompt                   | `RadialMenuController.state`, `HandInputController.prompt` (`LiveValue`s) | Change at UI rate; React renders them via `useLiveValue`                     |
+| Gesture guide open                                               | `editorStore`                                                             | UI state toggled by the top bar and `G`                                      |
 
 The engine exposes two notification channels on purpose:
 
@@ -224,7 +249,8 @@ See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 ## 6a. Projects and persistence
 
 See [`project-format.md`](project-format.md). The `ProjectManager` listens to the engine
-(strokes and layers), the editor store (name, background, grid) and the view store. Each change
+(strokes and layers), the editor store (name, background, grid, drawing mode) and the view store
+(the drawing's own view: the remembered canvas view while AR mode has the view locked). Each change
 schedules an autosave 1 s later (at most 8 s while edits continue); the page lifecycle hook
 saves on tab hide and close. Files and the database share one versioned JSON format that is
 validated on every read, so damaged data is reported, never loaded. Exports reuse the renderer's
@@ -279,7 +305,7 @@ sequenceDiagram
 | Concern       | Choice                                       | Notes                                                        |
 | ------------- | -------------------------------------------- | ------------------------------------------------------------ |
 | UI            | React 19, TypeScript 6 (strict)              | TS 7 is incompatible with `typescript-eslint` 8.x at present |
-| Build         | Vite 8                                       | Fast HMR; static output                                      |
+| Build         | Vite 8                                       | Fast HMR; static output; `node_modules` in a `vendor` chunk  |
 | Styling       | Tailwind CSS 4 with design tokens            | Tokens in `src/index.css` (`@theme`)                         |
 | State         | Zustand 5                                    | Selector subscriptions; actions usable outside React         |
 | Icons / font  | Lucide React, Inter (bundled)                | No CDN requests, so it works offline                         |

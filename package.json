@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "setup:model": "node scripts/setup-model.mjs",
     "bench:filters": "node scripts/bench-filters.mjs",
+    "bench:shapes": "node scripts/bench-shapes.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "format": "prettier --write .",

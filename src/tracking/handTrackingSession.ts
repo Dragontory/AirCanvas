@@ -388,6 +388,11 @@ export class HandTrackingSession {
     this.coordinator.setMode(mode);
   }
 
+  /** Lets a held thumbs up accept what is on offer (a shape suggestion); see the coordinator. */
+  setAcceptGesture(enabled: boolean): void {
+    this.coordinator.setAcceptGesture(enabled);
+  }
+
   setInteractionRegion(patch: Partial<RegionSettings>): void {
     const gestures = this.state.preferences.gestures;
     this.updatePreferences({ gestures: { ...gestures, region: { ...gestures.region, ...patch } } });

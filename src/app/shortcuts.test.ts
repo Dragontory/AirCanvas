@@ -110,6 +110,13 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut(key('Escape'))).toEqual({ type: 'cancel' });
   });
 
+  it('switches to AR with A and freezes with Shift + F, leaving F for fullscreen', () => {
+    expect(resolveShortcut(key('a'))).toEqual({ type: 'toggle-ar' });
+    expect(resolveShortcut(key('F', { shiftKey: true }))).toEqual({ type: 'toggle-ar-freeze' });
+    expect(resolveShortcut(key('f'))).toEqual({ type: 'toggle-fullscreen' });
+    expect(resolveShortcut(key('a', { ctrlKey: true }))).toEqual({ type: 'select-all' });
+  });
+
   it('returns null for unbound keys', () => {
     expect(resolveShortcut(key('q'))).toBeNull();
   });

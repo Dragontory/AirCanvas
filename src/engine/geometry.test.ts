@@ -54,6 +54,29 @@ describe('stroke geometry', () => {
     expect(hitTestStroke(dot, { x: 54, y: 54 }, 0)).toBe(false);
   });
 
+  it('treats polygons (recognised triangles and polygons) as closed outlines', () => {
+    const triangle = shapeStroke({
+      kind: 'polygon',
+      points: [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 50, y: 80 },
+      ],
+    });
+    expect(hitTestStroke(triangle, { x: 25, y: 40 }, 1)).toBe(true); // closing edge
+    expect(hitTestStroke(triangle, { x: 50, y: 30 }, 1)).toBe(false); // inside
+    const moved = translateStroke(triangle, 10, 5);
+    expect(moved.shape).toEqual({
+      kind: 'polygon',
+      points: [
+        { x: 10, y: 5 },
+        { x: 110, y: 5 },
+        { x: 60, y: 85 },
+      ],
+    });
+    expect(strokeBounds(moved)).toEqual({ minX: 8, minY: 3, maxX: 112, maxY: 87 });
+  });
+
   it('hits closed shapes on the outline, including the closing edge, but not inside', () => {
     const rectangle = shapeStroke({
       kind: 'rectangle',

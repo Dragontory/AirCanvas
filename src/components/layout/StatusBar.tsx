@@ -173,8 +173,17 @@ function TrackingStatus() {
   );
 }
 
-/** Zoom and rotation readouts with their controls. */
+/** Zoom and rotation readouts with their controls; AR mode fixes the view instead. */
 function ViewControls() {
+  const locked = useViewStore((state) => state.lock !== null);
+  return locked ? (
+    <span className="px-1 text-ink-3">View fixed to the camera image</span>
+  ) : (
+    <CanvasViewControls />
+  );
+}
+
+function CanvasViewControls() {
   const engine = useEngine();
   const scale = useViewStore((state) => state.transform.scale);
   const degrees = useViewStore((state) => rotationInDegrees(state.transform));

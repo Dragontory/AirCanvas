@@ -18,10 +18,20 @@ import {
 /** Multiplicative zoom step for buttons and keyboard shortcuts (√2 → two presses double). */
 export const ZOOM_STEP = Math.SQRT2;
 
+export interface ViewLock {
+  /** The view to return to when the lock is released (the canvas-mode view). */
+  readonly restore: Similarity;
+}
+
 export interface ViewState {
   /** World → screen similarity transform. */
   readonly transform: Similarity;
   readonly viewport: ViewportSize;
+  /**
+   * Set while the view is fixed (AR mode): pan, zoom and rotate are ignored, and `setTransform`
+   * changes the view to return to instead of the current one.
+   */
+  readonly lock: ViewLock | null;
 }
 
 export interface ViewActions {
@@ -37,6 +47,10 @@ export interface ViewActions {
   readonly resetView: () => void;
   /** Fits world bounds into the viewport, or resets the view when there is nothing to fit. */
   readonly fitTo: (bounds: Bounds | null) => void;
+  /** Fixes the view at `transform`, remembering the current view (if not already locked). */
+  readonly lockView: (transform: Similarity) => void;
+  /** Releases the lock and returns to the remembered view. */
+  readonly unlockView: () => void;
 }
 
 export type ViewStore = ViewState & ViewActions;
@@ -48,16 +62,27 @@ export type ViewStore = ViewState & ViewActions;
  */
 export const viewStore = createStore<ViewStore>()((set, get) => {
   const center = (): Vec2 => viewportCenter(get().viewport);
+  /** User view changes: ignored while the view is locked. */
   const update = (transform: Similarity): void => {
-    set({ transform });
+    if (get().lock === null) {
+      set({ transform });
+    }
   };
   return {
     transform: IDENTITY_SIMILARITY,
     viewport: { width: 0, height: 0 },
+    lock: null,
     setViewport: (viewport) => {
       set({ viewport });
     },
-    setTransform: update,
+    setTransform: (transform) => {
+      const { lock } = get();
+      if (lock === null) {
+        set({ transform });
+      } else {
+        set({ lock: { restore: transform } });
+      }
+    },
     panBy: (dx, dy) => {
       update(panView(get().transform, dx, dy));
     },
@@ -86,8 +111,23 @@ export const viewStore = createStore<ViewStore>()((set, get) => {
       }
       update(bounds === null ? IDENTITY_SIMILARITY : fitViewToBounds(transform, bounds, viewport));
     },
+    lockView: (transform) => {
+      const { lock, transform: current } = get();
+      set({ transform, lock: lock ?? { restore: current } });
+    },
+    unlockView: () => {
+      const { lock } = get();
+      if (lock !== null) {
+        set({ transform: lock.restore, lock: null });
+      }
+    },
   };
 });
+
+/** The view that belongs to the drawing: the canvas view, even while AR mode fixes the view. */
+export function selectDrawingView(state: ViewState): Similarity {
+  return state.lock?.restore ?? state.transform;
+}
 
 export function useViewStore<T>(selector: (state: ViewStore) => T): T {
   return useStore(viewStore, selector);
@@ -95,5 +135,9 @@ export function useViewStore<T>(selector: (state: ViewStore) => T): T {
 
 /** Restores the identity view (used by tests). */
 export function resetViewStore(): void {
-  viewStore.setState({ transform: IDENTITY_SIMILARITY, viewport: { width: 0, height: 0 } });
+  viewStore.setState({
+    transform: IDENTITY_SIMILARITY,
+    viewport: { width: 0, height: 0 },
+    lock: null,
+  });
 }

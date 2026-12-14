@@ -13,6 +13,13 @@ import type { MenuItem, MenuSource } from '../input/radialMenu';
 import { useEditorStore } from '../state/editorStore';
 import { DEFAULT_PALETTE } from '../state/palette';
 import { viewStore, ZOOM_STEP } from '../state/viewStore';
+import { arStore, canFreezeArVideo } from '../ar/arStore';
+import type { DrawingMode } from '../state/drawingMode';
+
+export interface HandMenuOptions {
+  /** Switches between Canvas and AR mode (AR starts the camera if needed). */
+  readonly switchMode?: (mode: DrawingMode) => void;
+}
 
 /** Tools offered in the Tools submenu (Pen and Eraser are on the top level). */
 const MENU_TOOLS: readonly ToolId[] = [
@@ -57,7 +64,7 @@ function dotFor(size: number, steps: readonly number[]): number {
  * The radial menu reachable with an open palm: everything needed to draw, recolour, erase and
  * undo without touching the computer.
  */
-export function createHandMenu(engine: DrawingEngine): MenuSource {
+export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions = {}): MenuSource {
   const editor = () => useEditorStore.getState();
 
   const toolItem = (tool: ToolId): MenuItem => ({
@@ -112,14 +119,41 @@ export function createHandMenu(engine: DrawingEngine): MenuSource {
     ];
   };
 
+  const modeItem = (): MenuItem[] => {
+    if (options.switchMode === undefined) {
+      return [];
+    }
+    return editor().mode === 'ar'
+      ? [{ id: 'mode.canvas', label: 'Canvas mode', icon: 'mode-canvas' }]
+      : [{ id: 'mode.ar', label: 'AR mode', icon: 'mode-ar' }];
+  };
+
   const canvasItems = (): readonly MenuItem[] => {
     const empty = engine.document.strokes.length === 0;
+    if (editor().mode === 'ar') {
+      // The view is fixed to the camera image: no zoom or fit, but freeze and resume.
+      const frozen = arStore.getState().frozen !== null;
+      return [
+        frozen
+          ? { id: 'ar.resume', label: 'Resume image', icon: 'resume' }
+          : {
+              id: 'ar.freeze',
+              label: 'Freeze image',
+              icon: 'freeze',
+              disabled: !canFreezeArVideo(),
+            },
+        { id: CLEAR_MENU_ITEM, label: 'Clear canvas', icon: 'clear', disabled: !engine.canClear() },
+        ...modeItem(),
+        { id: 'layers', label: 'Layers', icon: 'layers', children: layerItems },
+      ];
+    }
     return [
       { id: 'view.zoom-in', label: 'Zoom in', icon: 'zoom-in', keepOpen: true },
       { id: 'view.fit', label: 'Fit drawing', icon: 'fit', disabled: empty },
       { id: CLEAR_MENU_ITEM, label: 'Clear canvas', icon: 'clear', disabled: !engine.canClear() },
       { id: 'view.reset', label: 'Reset view', icon: 'reset' },
       { id: 'view.zoom-out', label: 'Zoom out', icon: 'zoom-out', keepOpen: true },
+      ...modeItem(),
       { id: 'layers', label: 'Layers', icon: 'layers', children: layerItems },
     ];
   };
@@ -186,6 +220,16 @@ export function createHandMenu(engine: DrawingEngine): MenuSource {
           return;
         case 'redo':
           engine.redo();
+          return;
+        case 'ar':
+          if (value === 'freeze') {
+            arStore.getState().freeze();
+          } else {
+            arStore.getState().resume();
+          }
+          return;
+        case 'mode':
+          options.switchMode?.(value === 'ar' ? 'ar' : 'canvas');
           return;
         case 'view': {
           const view = viewStore.getState();
