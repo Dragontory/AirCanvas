@@ -5,3 +5,6 @@ package-lock.json
 
 # Generated landmark fixtures (compact JSON, kept as written)
 src/test/fixtures/**/*.json
+
+# Generated benchmark tables (checked against the code by the test suite)
+docs/benchmarks/

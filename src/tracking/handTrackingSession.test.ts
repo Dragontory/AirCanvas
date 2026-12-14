@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LandmarkRecorder } from '../hands/recording';
 import { fakeTrackingEnvironment, settle } from '../test/fakeTracking';
-import { syntheticHand } from '../test/syntheticHand';
+import { syntheticHand, translateHand } from '../test/syntheticHand';
 import { HandTrackingSession } from './handTrackingSession';
 import type { FrameScheduler } from './recordingPlayer';
 
@@ -57,6 +57,47 @@ describe('HandTrackingSession: camera and tracker', () => {
     const hand = context.session.frame.get()!.hands[0]!;
     expect(hand.analysis.fingers.index.extended).toBe(true);
     expect(hand.analysis.palmFacing).toBeGreaterThan(0.9);
+  });
+
+  it('attaches a smoothed cursor (index fingertip) to every analysed hand', async () => {
+    const context = await startLive();
+    const worker = context.workers[0]!;
+    for (let index = 0; index < 5; index += 1) {
+      worker.nextHands = [translateHand(syntheticHand(), index * 0.01, 0)];
+      await frame(context);
+    }
+    const cursor = context.session.frame.get()!.hands[0]!.cursor;
+    expect(cursor.rawTrail).toHaveLength(5);
+    expect(cursor.filteredTrail).toHaveLength(5);
+    // The default One Euro filter trails a moving fingertip slightly.
+    expect(cursor.filtered.x).toBeLessThan(cursor.raw.x);
+    expect(cursor.filtered.x).toBeGreaterThan(cursor.rawTrail[0]!.x);
+  });
+
+  it('restarts every cursor filter when the smoothing settings change', async () => {
+    const context = await startLive();
+    const worker = context.workers[0]!;
+    worker.nextHands = [syntheticHand()];
+    await frame(context);
+    worker.nextHands = [translateHand(syntheticHand(), 0.05, 0)];
+    await frame(context);
+    expect(context.session.frame.get()!.hands[0]!.cursor.filtered.x).not.toBeCloseTo(
+      context.session.frame.get()!.hands[0]!.cursor.raw.x,
+      6,
+    );
+    context.session.setSmoothing({ kind: 'ema', strength: 0.3 });
+    expect(context.session.store.getState().preferences.smoothing).toEqual({
+      kind: 'ema',
+      strength: 0.3,
+    });
+    await frame(context);
+    const cursor = context.session.frame.get()!.hands[0]!.cursor;
+    expect(cursor.filtered.x).toBeCloseTo(cursor.raw.x, 12);
+    expect(cursor.rawTrail).toHaveLength(1);
+    context.session.setSmoothing({ strength: 0.9 });
+    expect(context.session.store.getState().preferences.smoothing.kind).toBe('ema');
+    context.session.setShowCursorTrails(false);
+    expect(context.session.store.getState().preferences.showCursorTrails).toBe(false);
   });
 
   it('drops frames while the tracker is busy, and reports timings', async () => {

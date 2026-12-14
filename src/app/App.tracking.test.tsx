@@ -224,6 +224,36 @@ describe('hand tracking UI', () => {
     );
   });
 
+  it('chooses the cursor filter and its strength in the Smoothing section', async () => {
+    const { session, user } = setup();
+    const panel = await openTrackingTab(user);
+    const filters = within(panel).getByRole('group', { name: 'Cursor filter' });
+    expect(within(filters).getByRole('button', { name: 'One Euro' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(within(panel).getByText(/Min cutoff 0\.67 Hz/)).toBeInTheDocument();
+
+    await user.click(within(filters).getByRole('button', { name: 'EMA' }));
+    expect(session.store.getState().preferences.smoothing.kind).toBe('ema');
+    expect(within(panel).getByText('Time constant 60.0 ms')).toBeInTheDocument();
+
+    fireEvent.change(within(panel).getByRole('slider', { name: 'Smoothing strength' }), {
+      target: { value: '1' },
+    });
+    expect(session.store.getState().preferences.smoothing).toEqual({ kind: 'ema', strength: 1 });
+    expect(within(panel).getByText('Time constant 180 ms')).toBeInTheDocument();
+
+    await user.click(within(filters).getByRole('button', { name: 'Off' }));
+    expect(within(panel).queryByRole('slider', { name: 'Smoothing strength' })).toBeNull();
+    expect(within(panel).getByText('Raw landmark positions')).toBeInTheDocument();
+
+    const trails = within(panel).getByRole('switch', { name: /Show cursor trails/ });
+    expect(trails).toBeChecked();
+    await user.click(trails);
+    expect(session.store.getState().preferences.showCursorTrails).toBe(false);
+  });
+
   it('switches side-panel tabs with the arrow keys', async () => {
     const { user } = setup();
     const properties = screen.getByRole('tab', { name: 'Properties' });

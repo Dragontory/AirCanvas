@@ -50,6 +50,7 @@ function useElementSize(): [RefObject<HTMLDivElement | null>, Size] {
 function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
   const session = useTrackingSession();
   const showLandmarkIds = useTrackingState((state) => state.preferences.showLandmarkIds);
+  const showCursorTrails = useTrackingState((state) => state.preferences.showCursorTrails);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -70,6 +71,7 @@ function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
         pixelRatio,
         mirror,
         showLandmarkIds,
+        showCursorTrails,
       });
     };
     draw();
@@ -82,7 +84,7 @@ function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
         cancelAnimationFrame(handle);
       }
     };
-  }, [session, size.width, size.height, mirror, showLandmarkIds]);
+  }, [session, size.width, size.height, mirror, showLandmarkIds, showCursorTrails]);
 
   return (
     <canvas

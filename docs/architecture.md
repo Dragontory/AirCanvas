@@ -62,8 +62,8 @@ flowchart LR
       Store["Zustand editor store<br/>(tool, colour, canvas, panels)"]
       View["View store<br/>(zoom · pan · rotation)"]
       Pointer["Pointer + wheel input<br/>mouse · pen · touch"]
-      Session["Hand tracking session<br/>identity · hand model · metrics · recorder"]
-      Hands["Hand input (planned)<br/>filters → gestures → actions"]
+      Session["Hand tracking session<br/>identity · hand model · cursor filters · metrics · recorder"]
+      Hands["Hand input (iteration 5)<br/>gestures → stroke conditioner → actions"]
       Engine["Drawing engine<br/>document · commands · history · selection"]
       Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
     end
@@ -106,7 +106,13 @@ src/
   camera/      getUserMedia wrapper (devices, constraints, errors, disconnects) and the video
                frame source (requestVideoFrameCallback). No React.
   hands/       Pure hand logic: landmark topology, hand model (angles, extension, palm, pinch),
-               identity tracking, recording format. Depends only on math/.
+               identity tracking, per-hand cursor filtering, recording format. Depends on math/
+               and signal/.
+  signal/      Pure signal processing: filters (EMA, One Euro, Kalman) behind one interface,
+               smoothing presets, centripetal Catmull-Rom, corners, RDP, the incremental stroke
+               conditioner, and the synthetic benchmark (benchmark/). Depends only on math/.
+               The benchmark sits above the rest: it also uses hands/ (the app's filter-restart
+               gap) and render/strokePath (to compare the pointer smoother).
   tracking/    Tracking worker and its testable core, the worker client (latest-frame-wins),
                the HandTrackingSession that ties camera, worker and hands/ together, stats,
                recording playback and the network guard. No React.
@@ -125,6 +131,9 @@ Dependency rules:
   background descriptors, but no store instances; the canvas component wires the stores in.)
 - `engine/` and `render/` never import React, so they can be unit-tested directly and reused
   by the 3D renderer and the replay engine later.
+- `signal/` knows nothing about hands or landmarks: it filters vectors and conditions timed
+  points. `hands/handCursor.ts` applies it to fingertips (math ← signal ← hands), and
+  `render/handOverlay.ts` uses the stroke conditioner to draw the filtered trail.
 - `hands/` is pure and `tracking/` and `camera/` receive their browser dependencies (media
   devices, worker factory, frame source, clock, bitmap factory) through constructors, so the whole
   tracking pipeline runs in unit tests with fakes and no camera. `browserSession.ts` is the only
@@ -174,8 +183,9 @@ See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 
 ## 7. Real-time pipeline for hand tracking
 
-Implemented in iteration 3 up to the analysed hands; the filter → gesture → engine step arrives in
-iterations 4–5. Details, maths and measurements: [`computer-vision.md`](computer-vision.md).
+Implemented up to the filtered cursor (iterations 3–4); the gesture → engine step arrives in
+iteration 5. Details, maths and measurements: [`computer-vision.md`](computer-vision.md) and
+[`signal-processing.md`](signal-processing.md).
 
 ```mermaid
 sequenceDiagram
@@ -188,8 +198,8 @@ sequenceDiagram
     M->>W: ImageBitmap (transferred, zero-copy)
     W->>W: HandLandmarker.detectForVideo
     W-->>M: landmarks + timings
-    M->>M: identity → hand model → LiveValue (preview, panel)
-    M-->>R: (iteration 5) filter → gestures → engine, mark dirty
+    M->>M: identity → hand model → cursor filter → LiveValue (preview, panel)
+    M-->>R: (iteration 5) gestures → stroke conditioner → engine, mark dirty
   else worker busy
     M->>M: drop frame (latest-frame-wins), count it
   end
@@ -207,6 +217,9 @@ sequenceDiagram
   download, so tracking works offline and versions can never drift from a CDN.
 - **No telemetry.** A fetch guard in the worker and a `connect-src 'self'` CSP block MediaPipe's
   built-in usage-metrics upload.
+- **Filtering uses real timestamps.** Frames arrive irregularly (10–30 per second, with drops), so
+  every filter takes the actual interval rather than assuming a rate. Each hand has its own filter,
+  restarted after a gap of more than 250 ms so a cursor never bridges a tracking loss.
 
 ## 8. Technology choices
 

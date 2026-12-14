@@ -7,21 +7,23 @@ npm test              # run all tests once (Vitest)
 npm run test:watch    # watch mode
 npm run check         # typecheck + lint + format check + tests (the full local quality gate)
 npm run build         # typecheck + production build
+npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --check to verify)
 ```
 
 ## Strategy
 
-| Layer          | Tooling                                              | What is verified                                                                                                                   |
-| -------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Pure logic     | Vitest                                               | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                     |
-| Property-style | Vitest + seeded PRNG (`mulberry32`)                  | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                         |
-| Engine         | Vitest                                               | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                  |
-| Rendering      | Vitest + recording canvas stub + fake timers         | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                            |
-| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`         | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape                                                   |
-| Hand model     | Vitest + synthetic hands + **real MediaPipe output** | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                          |
-| Tracking       | Vitest + fake camera, fake worker, manual clock      | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                             |
-| UI integration | Testing Library + user-event                         | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording |
-| Static         | `tsc` (strict), ESLint (type-aware), Prettier        | Types, hooks rules, consistent style                                                                                               |
+| Layer          | Tooling                                              | What is verified                                                                                                                                                                                     |
+| -------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pure logic     | Vitest                                               | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                       |
+| Property-style | Vitest + seeded PRNG (`mulberry32`)                  | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                           |
+| Engine         | Vitest                                               | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                                                                                    |
+| Rendering      | Vitest + recording canvas stub + fake timers         | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                                                                                              |
+| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`         | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape                                                                                                                     |
+| Hand model     | Vitest + synthetic hands + **real MediaPipe output** | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                            |
+| Signal         | Vitest + seeded synthetic signals                    | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness |
+| Tracking       | Vitest + fake camera, fake worker, manual clock      | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                               |
+| UI integration | Testing Library + user-event                         | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording                                                                   |
+| Static         | `tsc` (strict), ESLint (type-aware), Prettier        | Types, hooks rules, consistent style                                                                                                                                                                 |
 
 Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared helpers live in
 `src/test/`:
@@ -77,6 +79,13 @@ tests the same cases and any failure reproduces exactly.
   `frames[1].hands[0]: landmarks must be 63 numbers`), the frame cap, playback looping.
 - Rate meter at very low rates (below one event per window) and timing history reset after a
   delegate change.
+- Filters: repeated and out-of-order timestamps, irregular intervals (5–125 ms), restarts after a
+  gap, after time going backwards and after a settings change, a hand reappearing mid-motion.
+- Curves: coincident control points, duplicate samples, one- and two-sample strokes, unevenly
+  spaced samples (the uniform Catmull-Rom loop), jitter-sized segments not treated as corners,
+  50,000-point RDP input.
+- A stale benchmark report: the test suite fails if `docs/benchmarks/filter-benchmark.md` no
+  longer matches the code.
 
 ## Automated tests vs. real-browser verification
 
@@ -89,6 +98,7 @@ This table records what was checked and how.
 | 1         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | Workspace renders; pen/marker/highlighter draw (pixel alpha sampled); eraser clears pixels and undo restores them; clear + undo; ink survives resize; 2× DPR backing store; no console errors |
 | 2         | Headless Chromium (Playwright 1.66) against `npm run dev`, WSL2              | See the iteration 2 log below                                                                                                                                                                 |
 | 3         | Headless Chromium (Playwright 1.66), **fake camera** from still photos, WSL2 | See the iteration 3 log below. **No physical webcam was used.**                                                                                                                               |
+| 4         | Headless Chromium (Playwright 1.66), synthetic recording + fake camera, WSL2 | See the iteration 4 log below. **No physical webcam was used.**                                                                                                                               |
 
 ### Iteration 2 log (pixels read back with `getImageData`)
 
@@ -180,6 +190,57 @@ needs a manual check on Windows. Suggested checklist:
 7. Hide the preview and check the status bar still reports tracking.
 8. Unplug a USB camera (or open it in another app) and check the error message and Try again.
 9. Leave it running for over a minute and check "External requests blocked" counts up.
+
+### Iteration 4 log
+
+**A. Automated tests (jsdom, no camera).** 466 tests pass (57 new). They cover:
+
+- the filters: EMA step response, frame-rate independence and the exact ramp-lag formula; One
+  Euro jitter reduction, speed-dependent lag, isotropy, speed from raw samples, seeding and
+  timestamps; Kalman zero lag at constant velocity, stability with irregular intervals, and resets;
+- centripetal Catmull-Rom (interpolation, no loop where the uniform variant loops), corners, and
+  RDP (the tolerance guarantee on random strokes, forced keeps);
+- the stroke conditioner (passes through every sample, spacing, incremental output = batch
+  output, sharp corners);
+- the presets, the per-hand cursor tracker (restarts, trails, aspect ratio), the session, the
+  overlay trails (on/off, mirrored) and the Smoothing UI;
+- the benchmark: metric unit tests, the expected trade-offs between filters, and the committed
+  report matching a fresh render.
+
+`npm run bench:filters -- --check` reports the file up to date (0.9 s).
+
+**B. Real application in headless Chromium (1440×860, `npm run dev`).**
+
+- **Defaults:** the Smoothing section shows One Euro and "Min cutoff 0.67 Hz · β 20.0 · speed
+  cutoff 1.5 Hz".
+- **Synthetic recording:** a 150-frame landmark recording was generated with the app's own
+  `LandmarkRecorder`: a synthetic hand tracing a figure eight, with σ = 0.003 H of noise. It is
+  not committed. Loaded with **Recording file**, it played back through the live pipeline, and the
+  preview drew the raw dots and the filtered curve.
+- **Filter switching:** switching filters and moving the slider changed the readout ("Time
+  constant 180 ms" for EMA at 100%, "Acceleration noise 0.0010 H²/s³ …" for Kalman at 100%).
+  **Off** hid the slider and showed "Raw landmark positions".
+- **Screenshots, inspected by eye:** with One Euro the filtered curve covered the raw dots; with
+  Kalman it swung outside them at the turns (the overshoot the benchmark predicts).
+- **Trails off:** turning trails off removed the trail pixels. White pixels fell from 324 to 182
+  and hand-colour pixels from 3,863 to 2,269; what remained was the skeleton.
+- **Fake camera:** with the iteration 3 still photo `pointing_up.jpg`, real MediaPipe on the CPU
+  tracked one hand at 10 fps, and the filtered-cursor ring sat on the index fingertip.
+- **Errors and privacy:** no page errors, and no requests left the origin.
+
+**C. Physical webcam: not verified.** The presets were tuned on synthetic noise only; see
+[signal-processing.md](signal-processing.md#caveats). Suggested checklist:
+
+1. Start the camera; open Hand tracking → Smoothing; keep **Show cursor trails** on.
+2. Hold the index finger still. The white dots scatter, and the coloured ring should stay steady.
+   Compare Off, EMA, One Euro and Kalman.
+3. Draw quick circles and a zigzag in the air. With One Euro the curve should stay close behind
+   the dots; EMA trails visibly; Kalman overshoots corners.
+4. Move the strength slider from 0% to 100% and watch the jitter/lag trade-off.
+5. Hide the hand for more than a quarter of a second and bring it back elsewhere. No line should
+   join the old and new positions.
+6. Optionally record a still hand and some fast strokes (Recording → Record) to retune the
+   presets later.
 
 ## Continuous integration
 

@@ -222,9 +222,13 @@ B′ᵢ₊₁(0) = 2(pᵢ₊₁ − mᵢ) = pᵢ₊₁ − pᵢ
 ```
 
 The derivatives are equal, so the curve is **C¹-continuous**: no kinks. The curve stays inside
-the convex hull of the samples (no overshoot), and tracing it is O(n) with no allocation. Noise
-filtering of hand-tracking input (One Euro and others) arrives in iteration 4 and runs _before_
-samples reach the engine.
+the convex hull of the samples (no overshoot), and tracing it is O(n) with no allocation.
+
+This suits pointer input at 60–240 Hz. Hand tracking is different. Its noise is filtered _before_
+samples reach the engine. And at about 30 samples per second, midpoint quadratics cut visibly
+inside fast curves, so hand strokes will be densified by a centripetal Catmull-Rom spline with
+corner preservation instead. See [signal-processing.md](signal-processing.md) for both, with a
+measured comparison.
 
 ## 5. Geometry: hit testing and selection (`src/engine/geometry.ts`)
 

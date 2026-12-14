@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { HandCursorTracker } from '../hands/handCursor';
 import { HandIdentityTracker } from '../hands/handIdentity';
 import { analyzeHand } from '../hands/handModel';
 import { HAND_CONNECTIONS } from '../hands/landmarks';
+import type { HandObservation } from '../hands/landmarks';
 import { recordedCalls } from '../test/canvasStub';
-import { syntheticHand } from '../test/syntheticHand';
+import { syntheticHand, translateHand } from '../test/syntheticHand';
 import type { AnalyzedFrame } from '../tracking/handTrackingSession';
 import { drawHandOverlay, handColor, HAND_COLORS, type HandOverlayOptions } from './handOverlay';
 
@@ -13,25 +15,35 @@ const OPTIONS: HandOverlayOptions = {
   pixelRatio: 2,
   mirror: false,
   showLandmarkIds: false,
+  showCursorTrails: false,
 };
 
-function analyzedFrame(hands = [syntheticHand()]): AnalyzedFrame {
-  const update = new HandIdentityTracker().update({
-    timestamp: 0,
-    imageWidth: 640,
-    imageHeight: 480,
-    hands,
+/** Runs frames through identity and cursor tracking, returning the last analysed frame. */
+function analyzedFrames(sequence: readonly (readonly HandObservation[])[]): AnalyzedFrame {
+  const identity = new HandIdentityTracker();
+  const cursors = new HandCursorTracker({ kind: 'one-euro', strength: 0.5 });
+  let frame: AnalyzedFrame | null = null;
+  sequence.forEach((hands, index) => {
+    const timestamp = index * 33;
+    const update = identity.update({ timestamp, imageWidth: 640, imageHeight: 480, hands });
+    const cursorMap = cursors.update(update.hands, timestamp, 640, 480);
+    frame = {
+      source: 'camera',
+      timestamp,
+      imageWidth: 640,
+      imageHeight: 480,
+      hands: update.hands.map((tracked) => ({
+        tracked,
+        analysis: analyzeHand(tracked.observation, 640, 480),
+        cursor: cursorMap.get(tracked.id)!,
+      })),
+    };
   });
-  return {
-    source: 'camera',
-    timestamp: 0,
-    imageWidth: 640,
-    imageHeight: 480,
-    hands: update.hands.map((tracked) => ({
-      tracked,
-      analysis: analyzeHand(tracked.observation, 640, 480),
-    })),
-  };
+  return frame!;
+}
+
+function analyzedFrame(hands = [syntheticHand()]): AnalyzedFrame {
+  return analyzedFrames([hands]);
 }
 
 function draw(frame: AnalyzedFrame | null, options: Partial<HandOverlayOptions> = {}) {
@@ -82,6 +94,36 @@ describe('drawHandOverlay', () => {
       );
     expect(dashes(draw(analyzedFrame([syntheticHand()])))).toHaveLength(0);
     expect(dashes(draw(analyzedFrame([syntheticHand({ pinchGap: 0.005 })])))).toHaveLength(1);
+  });
+
+  it('draws cursor trails only when enabled', () => {
+    const moving = Array.from({ length: 6 }, (_, index) => [
+      translateHand(syntheticHand(), index * 0.02, 0),
+    ]);
+    const frame = analyzedFrames(moving);
+    const rings = (calls: ReturnType<typeof draw>) =>
+      calls.filter((call) => call.method === 'arc' && call.args[2] === 7);
+    const dots = (calls: ReturnType<typeof draw>) =>
+      calls.filter((call) => call.method === 'arc' && call.args[2] === 1.25);
+    expect(rings(draw(frame))).toHaveLength(0);
+    const calls = draw(frame, { showCursorTrails: true });
+    expect(rings(calls)).toHaveLength(1);
+    expect(dots(calls)).toHaveLength(6); // one per raw sample
+    // The filtered trail is drawn as a densified curve: many more segments than samples.
+    const strokes = calls.filter((call) => call.method === 'stroke').length;
+    expect(strokes).toBeGreaterThan(20);
+  });
+
+  it('draws the filtered cursor where the filter put it, mirrored with the preview', () => {
+    const frame = analyzedFrame();
+    const cursor = frame.hands[0]!.cursor.filtered;
+    const ring = (calls: ReturnType<typeof draw>) =>
+      calls.find((call) => call.method === 'arc' && call.args[2] === 7)!.args;
+    expect(ring(draw(frame, { showCursorTrails: true }))[0]).toBeCloseTo(cursor.x * 400, 9);
+    expect(ring(draw(frame, { showCursorTrails: true, mirror: true }))[0]).toBeCloseTo(
+      (1 - cursor.x) * 400,
+      9,
+    );
   });
 
   it('gives each hand id its own colour, cycling', () => {

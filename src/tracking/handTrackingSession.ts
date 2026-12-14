@@ -7,10 +7,12 @@ import {
 } from '../camera/cameraManager';
 import { DEFAULT_CAMERA_RESOLUTION, type CameraResolutionId } from '../camera/resolutions';
 import type { FrameSource } from '../camera/videoFrameSource';
+import { HandCursorTracker, type HandCursor } from '../hands/handCursor';
 import { HandIdentityTracker, type TrackedHand } from '../hands/handIdentity';
 import { analyzeHand, type HandAnalysis } from '../hands/handModel';
 import type { HandFrame } from '../hands/landmarks';
 import { LandmarkRecorder, type LandmarkRecording } from '../hands/recording';
+import { DEFAULT_SMOOTHING, type SmoothingSettings } from '../signal/smoothing';
 import { createLiveValue, type LiveValue } from '../state/liveValue';
 import { MODEL_INFO, trackerAssets } from './assets';
 import { DEFAULT_TRACKER_OPTIONS, type DelegatePreference, type TrackerOptions } from './protocol';
@@ -36,6 +38,10 @@ export interface TrackingPreferences {
   /** Show the preview as a mirror (natural for a front camera). Tracking data is unaffected. */
   readonly mirror: boolean;
   readonly showLandmarkIds: boolean;
+  /** Filter applied to each hand's cursor (index fingertip). */
+  readonly smoothing: SmoothingSettings;
+  /** Developer overlay: raw and filtered cursor paths in the preview. */
+  readonly showCursorTrails: boolean;
 }
 
 export const DEFAULT_TRACKING_PREFERENCES: TrackingPreferences = {
@@ -45,6 +51,8 @@ export const DEFAULT_TRACKING_PREFERENCES: TrackingPreferences = {
   maxHands: 2,
   mirror: true,
   showLandmarkIds: false,
+  smoothing: DEFAULT_SMOOTHING,
+  showCursorTrails: true,
 };
 
 export interface PlaybackInfo {
@@ -73,6 +81,8 @@ export interface TrackingState {
 export interface AnalyzedHand {
   readonly tracked: TrackedHand;
   readonly analysis: HandAnalysis;
+  /** The hand's cursor (index fingertip), raw and smoothed. */
+  readonly cursor: HandCursor;
 }
 
 export interface AnalyzedFrame {
@@ -145,6 +155,7 @@ export class HandTrackingSession {
   private readonly camera: CameraManager;
   private readonly tracker: TrackerClient;
   private readonly identity = new HandIdentityTracker();
+  private readonly cursors = new HandCursorTracker(DEFAULT_SMOOTHING);
   private readonly recorder = new LandmarkRecorder();
   private frameSource: FrameSource | null = null;
   private player: RecordingPlayer | null = null;
@@ -280,6 +291,20 @@ export class HandTrackingSession {
     this.updatePreferences({ showLandmarkIds });
   }
 
+  // -------------------------------------------------------------------------------------------
+  // Smoothing
+
+  /** Changes the cursor filter; every hand's filter restarts from its next sample. */
+  setSmoothing(patch: Partial<SmoothingSettings>): void {
+    const smoothing = { ...this.state.preferences.smoothing, ...patch };
+    this.updatePreferences({ smoothing });
+    this.cursors.setSettings(smoothing);
+  }
+
+  setShowCursorTrails(showCursorTrails: boolean): void {
+    this.updatePreferences({ showCursorTrails });
+  }
+
   setPreviewVisible(previewVisible: boolean): void {
     this.store.setState({ previewVisible });
   }
@@ -320,6 +345,7 @@ export class HandTrackingSession {
       },
       onLoop: () => {
         this.identity.reset();
+        this.cursors.reset();
       },
       ...(this.deps.playbackScheduler === undefined
         ? {}
@@ -465,15 +491,29 @@ export class HandTrackingSession {
 
   private publish(frame: HandFrame, source: TrackingSource): void {
     const update = this.identity.update(frame);
+    const cursors = this.cursors.update(
+      update.hands,
+      frame.timestamp,
+      frame.imageWidth,
+      frame.imageHeight,
+    );
+    const hands: AnalyzedHand[] = [];
+    for (const tracked of update.hands) {
+      const cursor = cursors.get(tracked.id);
+      if (cursor !== undefined) {
+        hands.push({
+          tracked,
+          analysis: analyzeHand(tracked.observation, frame.imageWidth, frame.imageHeight),
+          cursor,
+        });
+      }
+    }
     this.frame.set({
       source,
       timestamp: frame.timestamp,
       imageWidth: frame.imageWidth,
       imageHeight: frame.imageHeight,
-      hands: update.hands.map((tracked) => ({
-        tracked,
-        analysis: analyzeHand(tracked.observation, frame.imageWidth, frame.imageHeight),
-      })),
+      hands,
     });
   }
 
@@ -486,6 +526,7 @@ export class HandTrackingSession {
 
   private resetFrameState(): void {
     this.identity.reset();
+    this.cursors.reset();
     this.frame.set(null);
     this.cameraRate.reset();
     this.resetTimings();

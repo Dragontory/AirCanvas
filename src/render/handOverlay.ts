@@ -1,5 +1,6 @@
+import type { CursorPoint, HandCursor } from '../hands/handCursor';
 import { FINGERTIPS, HAND_CONNECTIONS, LANDMARK } from '../hands/landmarks';
-import type { Vec3 } from '../math/vec3';
+import { conditionStroke } from '../signal/strokeConditioner';
 import type { AnalyzedFrame, AnalyzedHand } from '../tracking/handTrackingSession';
 
 /** One colour per hand id, cycling. The first is the app accent. */
@@ -17,6 +18,8 @@ export interface HandOverlayOptions {
   /** Mirror horizontally, to line up with a mirrored preview. */
   readonly mirror: boolean;
   readonly showLandmarkIds: boolean;
+  /** Draw each hand's raw and filtered cursor path (developer overlay). */
+  readonly showCursorTrails: boolean;
 }
 
 /** Pinch ratios below this draw the thumb–index link; it fades in as the fingers close. */
@@ -24,7 +27,10 @@ const PINCH_HINT_RATIO = 0.45;
 
 const TIPS = new Set(FINGERTIPS);
 
-function toScreen(point: Vec3, options: HandOverlayOptions): { x: number; y: number } {
+function toScreen(
+  point: { readonly x: number; readonly y: number },
+  options: HandOverlayOptions,
+): { x: number; y: number } {
   return {
     x: (options.mirror ? 1 - point.x : point.x) * options.width,
     y: point.y * options.height,
@@ -109,6 +115,76 @@ function drawHand(
   }
 }
 
+/** Raw path: thin and translucent, with a dot per sample, so jitter and frame spacing show. */
+function drawRawTrail(
+  context: CanvasRenderingContext2D,
+  trail: readonly CursorPoint[],
+  options: HandOverlayOptions,
+): void {
+  const points = trail.map((point) => toScreen(point, options));
+  context.globalAlpha = 0.55;
+  context.strokeStyle = '#ffffff';
+  context.fillStyle = '#ffffff';
+  context.lineWidth = 1;
+  context.beginPath();
+  points.forEach((point, index) => {
+    if (index === 0) {
+      context.moveTo(point.x, point.y);
+    } else {
+      context.lineTo(point.x, point.y);
+    }
+  });
+  context.stroke();
+  for (const point of points) {
+    context.beginPath();
+    context.arc(point.x, point.y, 1.25, 0, Math.PI * 2);
+    context.fill();
+  }
+}
+
+/**
+ * Filtered path, drawn through the stroke conditioner exactly as a hand-drawn stroke will be,
+ * fading towards its oldest end.
+ */
+function drawFilteredTrail(
+  context: CanvasRenderingContext2D,
+  cursor: HandCursor,
+  color: string,
+  options: HandOverlayOptions,
+): void {
+  const trail = cursor.filteredTrail;
+  if (trail.length >= 2) {
+    const samples = trail.map((point) => ({
+      ...toScreen(point, options),
+      t: point.t,
+      pressure: 0.5,
+    }));
+    const curve = conditionStroke(samples, { maxSpacing: 2, minCornerSegment: 3 });
+    const newest = trail.at(-1)!.t;
+    const span = Math.max(newest - trail[0]!.t, 1);
+    context.strokeStyle = color;
+    context.lineWidth = 2.5;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    for (let index = 1; index < curve.length; index += 1) {
+      const from = curve[index - 1]!;
+      const to = curve[index]!;
+      context.globalAlpha = 0.25 + 0.75 * (1 - (newest - to.t) / span);
+      context.beginPath();
+      context.moveTo(from.x, from.y);
+      context.lineTo(to.x, to.y);
+      context.stroke();
+    }
+  }
+  const tip = toScreen(cursor.filtered, options);
+  context.globalAlpha = 1;
+  context.lineWidth = 2;
+  context.strokeStyle = color;
+  context.beginPath();
+  context.arc(tip.x, tip.y, 7, 0, Math.PI * 2);
+  context.stroke();
+}
+
 /** Draws the skeleton of every tracked hand in `frame` (or clears when there is none). */
 export function drawHandOverlay(
   context: CanvasRenderingContext2D,
@@ -122,6 +198,12 @@ export function drawHandOverlay(
   }
   for (const hand of frame.hands) {
     drawHand(context, hand, options);
+  }
+  if (options.showCursorTrails) {
+    for (const hand of frame.hands) {
+      drawRawTrail(context, hand.cursor.rawTrail, options);
+      drawFilteredTrail(context, hand.cursor, handColor(hand.tracked.id), options);
+    }
   }
   context.globalAlpha = 1;
 }

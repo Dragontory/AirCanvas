@@ -8,11 +8,11 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 3 of 11.** The 2D drawing studio works with
-> mouse, pen and touch, and the webcam pipeline now tracks up to two hands locally with a live
-> skeleton preview and debug panel. **Drawing with your hands is not implemented yet**: filtering
-> and gestures arrive in iterations 4 and 5. See [ROADMAP.md](ROADMAP.md) for exactly what exists
-> and what is next.
+> **Project status: early development, iteration 4 of 11.** The 2D drawing studio works with
+> mouse, pen and touch. The webcam pipeline tracks up to two hands locally, and each hand's
+> fingertip cursor is filtered (One Euro by default) with a raw-vs-filtered overlay. **Drawing with
+> your hands is not implemented yet**: gestures arrive in iteration 5. See [ROADMAP.md](ROADMAP.md)
+> for exactly what exists and what is next.
 
 ![AirCanvas in iteration 3: pen strokes on the canvas, a floating camera preview tracking two hands, and the hand-tracking panel](docs/images/workspace-iteration-3.png)
 
@@ -71,10 +71,28 @@ WebGL is software-rendered in this environment.</sub>
 - **Privacy guard:** MediaPipe's built-in usage-metrics upload is blocked, and the panel counts
   blocked requests.
 
+#### Cursor smoothing (iteration 4)
+
+- **Filtered cursor per hand:** each hand's index fingertip is filtered on its own, in units of
+  image height so every direction behaves the same. The filter restarts after tracking loss, so the
+  cursor never glides across a gap.
+- **Four choices with one strength slider:** Off, EMA, One Euro (adaptive: strong smoothing when
+  still, light when moving; the default) and a constant-velocity Kalman filter for comparison.
+  The panel shows the resulting parameters with units.
+- **Raw vs filtered overlay:** the preview can show the last second of each cursor, with raw
+  samples as white dots and the filtered path as a curve in the hand's colour.
+- **Stroke conditioning, ready for hand drawing:** a centripetal Catmull-Rom spline that passes
+  through every sample and keeps sharp corners, built incrementally, plus Ramer–Douglas–Peucker
+  simplification that never removes corners.
+- **Reproducible benchmark:** `npm run bench:filters` measures jitter, lag, path error, overshoot
+  and recovery after dropouts on **synthetic** tracks with known ground truth
+  ([results](docs/benchmarks/filter-benchmark.md)). A test keeps the published numbers in step with
+  the code.
+
 ### Planned
 
 Gesture state machine (pinch to draw,
-fist to pan, open palm for a radial menu) · One Euro filtering · two-handed zoom and rotation ·
+fist to pan, open palm for a radial menu) · two-handed zoom and rotation ·
 layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
 3D spatial drawing · smart shape recognition · replay and timelapse · calibration wizard ·
 performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
@@ -134,6 +152,15 @@ opened by the tracking readout in the status bar) holds the camera, tracker, han
 landmark and recording sections. Use the camera on `http://localhost`: browsers block cameras on
 plain-HTTP network addresses. Hands do not draw yet; that arrives in iteration 5.
 
+In the **Smoothing** section, choose the cursor filter and its strength. Turn on **Show cursor
+trails** to compare the raw fingertip (white dots) with the filtered cursor (coloured curve).
+
+![The Smoothing section next to the camera preview, which plays back a synthetic recording with the raw and filtered cursor trails drawn](docs/images/workspace-iteration-4.png)
+
+<sub>Screenshot of the running application (iteration 4, headless Chromium, 1440×860). The preview
+plays back a **synthetic** landmark recording (a generated hand tracing a figure eight with
+σ = 0.003 H of added noise), not a camera, through the same pipeline as live tracking.</sub>
+
 ### Keyboard shortcuts
 
 | Action                              | Windows / Linux                  | macOS              |
@@ -175,7 +202,7 @@ flowchart LR
   Pointer["Pointer + wheel input<br/>mouse · pen · touch"] --> Engine
   Pointer --> View["View store<br/>zoom · pan · rotation"]
   Camera["Webcam"] -- "ImageBitmap" --> Worker["Tracking worker<br/>MediaPipe Hand Landmarker"]
-  Worker -- "landmarks" --> Session["Hand session<br/>identity · hand model"]
+  Worker -- "landmarks" --> Session["Hand session<br/>identity · hand model · cursor filters"]
   Session --> Preview["Camera preview + debug panel"]
   Session -. "gestures (iteration 5)" .-> Engine
   Engine["Drawing engine<br/>document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
@@ -210,27 +237,30 @@ src/
   input/       Pointer and wheel → engine and view (one session per gesture)
   camera/      Camera manager, error classification, resolutions, video frame source
   tracking/    Tracking worker and its core, worker client, session, stats, privacy guard
-  hands/       Landmark topology, hand model, identity tracking, recording format
+  hands/       Landmark topology, hand model, identity tracking, cursor filtering, recordings
+  signal/      Filters (EMA, One Euro, Kalman), presets, Catmull-Rom, RDP, stroke conditioner,
+               synthetic benchmark
   state/       Zustand editor and view stores, tool model, palette, pointer readout
   components/  UI: layout, canvas, inspector, dialogs, primitives
   hooks/       Fullscreen, keyboard shortcuts, draft inputs, unload guard
   test/        Test setup, canvas stub, fake camera and worker, synthetic and real hand fixtures
-docs/          Technical documentation
-scripts/       setup-model.mjs (model download with checksum)
+docs/          Technical documentation; benchmarks/ holds generated results
+scripts/       setup-model.mjs (model download with checksum), bench-filters.mjs (benchmark)
 vite/          Vite plugin serving the MediaPipe WASM runtime locally
 ```
 
 ## Development
 
-| Script                | Purpose                                 |
-| --------------------- | --------------------------------------- |
-| `npm run dev`         | Start the dev server with hot reload    |
-| `npm run setup:model` | Download and verify the hand model      |
-| `npm test`            | Run the test suite once                 |
-| `npm run test:watch`  | Run tests in watch mode                 |
-| `npm run check`       | Typecheck, lint, format check and tests |
-| `npm run build`       | Typecheck and build to `dist/`          |
-| `npm run format`      | Format all files with Prettier          |
+| Script                  | Purpose                                                            |
+| ----------------------- | ------------------------------------------------------------------ |
+| `npm run dev`           | Start the dev server with hot reload                               |
+| `npm run setup:model`   | Download and verify the hand model                                 |
+| `npm run bench:filters` | Regenerate the synthetic filter benchmark (`-- --check` to verify) |
+| `npm test`              | Run the test suite once                                            |
+| `npm run test:watch`    | Run tests in watch mode                                            |
+| `npm run check`         | Typecheck, lint, format check and tests                            |
+| `npm run build`         | Typecheck and build to `dist/`                                     |
+| `npm run format`        | Format all files with Prettier                                     |
 
 ## Documentation
 
@@ -239,6 +269,8 @@ vite/          Vite plugin serving the MediaPipe WASM runtime locally
   smoothing, hit testing, compositing, caching
 - [Computer vision](docs/computer-vision.md): camera, frame pipeline, landmarks, hand model,
   identity, metrics, privacy, assets and licences, recording format, Windows troubleshooting
+- [Signal processing](docs/signal-processing.md): filters with derivations, Catmull-Rom and
+  corners, RDP, benchmark methodology and caveats ([generated results](docs/benchmarks/filter-benchmark.md))
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
 - [Roadmap](ROADMAP.md): iteration plan and progress
 
@@ -251,9 +283,12 @@ Google about once a minute); AirCanvas blocks it inside the tracking worker and 
 panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
 Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
-## Known limitations (iteration 3)
+## Known limitations (iteration 4)
 
-- Hands are tracked but do not draw yet; gestures arrive in iteration 5.
+- Hands are tracked and their cursors filtered, but they do not draw yet; gestures arrive in
+  iteration 5.
+- The smoothing presets were tuned on **synthetic** noise. They have not been checked against a
+  physical webcam and may need retuning.
 - Hand tracking has been verified with Chromium's fake camera (still photos), **not yet with a
   physical webcam**. Performance on real Windows hardware has not been measured.
 - Drawings are not saved. The browser warns before you leave a page with strokes on it.

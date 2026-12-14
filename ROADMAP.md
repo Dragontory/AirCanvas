@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **3 of 11 — complete**, awaiting review                            |
-| Next iteration     | 4 — Signal processing and stroke smoothing                         |
-| Approx. completion | ~27%                                                               |
+| Current iteration  | **4 of 11 — complete**, awaiting review                            |
+| Next iteration     | 5 — Gesture engine and hands-free drawing                          |
+| Approx. completion | ~36%                                                               |
 | Last updated       | 2026-12-13                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -29,8 +29,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 1   | Foundation: studio shell and pointer drawing     | ✅ Complete |
 | 2   | Canvas viewport and complete 2D toolset          | ✅ Complete |
 | 3   | Camera pipeline and hand tracking                | ✅ Complete |
-| 4   | Signal processing and stroke smoothing           | ⏳ Next     |
-| 5   | Gesture engine and hands-free drawing            | Planned     |
+| 4   | Signal processing and stroke smoothing           | ✅ Complete |
+| 5   | Gesture engine and hands-free drawing            | ⏳ Next     |
 | 6   | Radial menu and two-handed interaction           | Planned     |
 | 7   | Layers, projects, persistence and export         | Planned     |
 | 8   | AR drawing mode and smart shape recognition      | Planned     |
@@ -105,17 +105,31 @@ that later input sources (hands) plug into without changes to the engine.
 - [ ] Physical-webcam verification on Windows: **not done** (only fake-camera checks; see
       `docs/testing.md`, iteration 3 log, part C)
 
-## 4. Signal processing and stroke smoothing
+## 4. Signal processing and stroke smoothing ✅
 
 **Goal:** jitter-free yet responsive cursor and clean strokes from noisy landmarks.
 
-- [ ] Filters: EMA, One Euro (adaptive cutoff), constant-velocity Kalman (for comparison)
-- [ ] Per-hand filter state, adjustable strength, velocity-adaptive smoothing
-- [ ] Catmull-Rom spline interpolation, Ramer–Douglas–Peucker simplification, corner preservation
-- [ ] Developer overlay: raw vs filtered cursor paths
-- [ ] Reproducible synthetic benchmarks: stationary jitter, lines, curves, direction changes, dropouts;
-      measured jitter reduction and lag
-- [ ] `docs/signal-processing.md` with derivations
+- [x] Filters behind one interface, all using real timestamps: EMA (exact discretisation), One
+      Euro (isotropic speed from raw samples, seeded after restarts), constant-velocity Kalman (for
+      comparison)
+- [x] Per-hand cursor filtering of the index fingertip in image-height units; restart after a
+      250 ms gap, time reversal or settings change; Off / EMA / One Euro / Kalman with one strength
+      slider and a parameter readout (Hand tracking → Smoothing)
+- [x] Centripetal Catmull-Rom with phantom endpoints and corner preservation, built incrementally
+      (stable output + provisional tail, equal to batch output); RDP simplification that keeps
+      corners
+- [x] Developer overlay: raw (white dots) vs filtered (conditioned curve) cursor trails, toggleable
+- [x] Reproducible synthetic benchmark (`npm run bench:filters`): stationary jitter, lines at three
+      speeds, circles, dropped frames, zigzag, quick move, dropout; jitter reduction, lag, path
+      error, settle time, overshoot, reacquisition; curve and RDP comparisons. Generated report in
+      `docs/benchmarks/`, guarded by a test
+- [x] `docs/signal-processing.md` with derivations and caveats; 466 tests
+- [ ] Physical-webcam check of the presets: **not done** (tuned on synthetic noise; see
+      `docs/testing.md`, iteration 4 log, part C)
+
+Hand-off to iteration 5: `HandCursor.filtered` is the input for gestures, and `StrokeConditioner`
+(push/finish) plus `simplifyStroke` turn the cursor into a committed stroke. Only the overlay uses
+the conditioner so far.
 
 ## 5. Gesture engine and hands-free drawing
 
@@ -186,22 +200,27 @@ that later input sources (hands) plug into without changes to the engine.
 
 ## Decision log
 
-| Date       | Decision                                                                 | Rationale (details in `docs/architecture.md`)                                   |
-| ---------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| 2026-12-13 | Hand tracking runs in the browser (MediaPipe Tasks Vision, WASM + WebGL) | No frame transport, one camera owner, AR mode needs video in the browser anyway |
-| 2026-12-13 | No FastAPI server; Python limited to an optional offline lab             | Avoids infrastructure with no runtime role                                      |
-| 2026-12-13 | TypeScript 6.0 rather than 7.0                                           | `typescript-eslint` 8.75 supports `typescript <6.1`                             |
-| 2026-12-13 | Document data in a framework-free engine; UI state in Zustand            | High-frequency input never triggers React renders                               |
-| 2026-12-13 | Eraser is a vector stroke composited with `destination-out`              | Keeps erasing replayable and undoable without rasterising the document          |
-| 2026-12-13 | View stored as similarity parameters, not a matrix                       | No accumulated shear/drift; exact inverse; readable zoom and angle              |
-| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged     |
-| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones         |
-| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                             |
-| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only    | Current Tasks docs: labels refer to the subject's hands for unmirrored input    |
-| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)        | The library posts usage logs to Google every ~60 s; frames must stay local      |
-| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin  | Offline, no CDN, runtime always matches the JS package version                  |
-| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident  |
-| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard         | Bounded latency under load; first software-GPU inference measured at ~3 s       |
-| 2026-12-13 | Auto delegate skips software-rendered WebGL                              | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference               |
-| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands              | Tests the hand model against genuine MediaPipe output, without storing images   |
-| 2026-12-13 | Timing statistics restart when the tracker restarts                      | Percentiles never mix two inference devices                                     |
+| Date       | Decision                                                                 | Rationale (details in `docs/architecture.md`)                                              |
+| ---------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| 2026-12-13 | Hand tracking runs in the browser (MediaPipe Tasks Vision, WASM + WebGL) | No frame transport, one camera owner, AR mode needs video in the browser anyway            |
+| 2026-12-13 | No FastAPI server; Python limited to an optional offline lab             | Avoids infrastructure with no runtime role                                                 |
+| 2026-12-13 | TypeScript 6.0 rather than 7.0                                           | `typescript-eslint` 8.75 supports `typescript <6.1`                                        |
+| 2026-12-13 | Document data in a framework-free engine; UI state in Zustand            | High-frequency input never triggers React renders                                          |
+| 2026-12-13 | Eraser is a vector stroke composited with `destination-out`              | Keeps erasing replayable and undoable without rasterising the document                     |
+| 2026-12-13 | View stored as similarity parameters, not a matrix                       | No accumulated shear/drift; exact inverse; readable zoom and angle                         |
+| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged                |
+| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones                    |
+| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                                        |
+| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only    | Current Tasks docs: labels refer to the subject's hands for unmirrored input               |
+| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)        | The library posts usage logs to Google every ~60 s; frames must stay local                 |
+| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin  | Offline, no CDN, runtime always matches the JS package version                             |
+| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident             |
+| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard         | Bounded latency under load; first software-GPU inference measured at ~3 s                  |
+| 2026-12-13 | Auto delegate skips software-rendered WebGL                              | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference                          |
+| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands              | Tests the hand model against genuine MediaPipe output, without storing images              |
+| 2026-12-13 | Timing statistics restart when the tracker restarts                      | Percentiles never mix two inference devices                                                |
+| 2026-12-13 | One Euro is the default cursor filter (β 20, d_cutoff 1.5 Hz)            | Only filter improving jitter, shape and overshoot at once, at < 8 ms lag (synthetic)       |
+| 2026-12-13 | Filter in image-height units with one speed norm for both axes           | Same behaviour in every direction and at every camera resolution                           |
+| 2026-12-13 | One Euro speed from raw samples, seeded on the first interval            | Estimate-based speed is biased by 1 + lag/Δt; seeding cuts post-dropout error 7.9 → 4.6 px |
+| 2026-12-13 | Centripetal (α = 0.5) Catmull-Rom with corner detection for hand strokes | Passes through samples, no loops at uneven spacing, sharp corners stay sharp               |
+| 2026-12-13 | Benchmark results generated into the repo and checked by a test          | Published numbers always match the code; nothing typed in by hand                          |
