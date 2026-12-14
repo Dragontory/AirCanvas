@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import { resolveShortcut, type ShortcutAction } from '../app/shortcuts';
 import type { DrawingEngine } from '../engine/drawingEngine';
-import { contentBounds } from '../engine/geometry';
 import { applySimilarityToVector, invertSimilarity } from '../math/similarity';
 import { useEditorStore } from '../state/editorStore';
 import { viewStore, ZOOM_STEP } from '../state/viewStore';
@@ -54,6 +53,8 @@ export interface ShortcutContext {
   readonly engine: DrawingEngine;
   readonly toggleFullscreen: () => void;
   readonly toggleCamera: () => void;
+  /** Saves the open drawing immediately. */
+  readonly save: () => void;
 }
 
 export function dispatchShortcut(action: ShortcutAction, context: ShortcutContext): void {
@@ -77,7 +78,7 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
       engine.redo();
       break;
     case 'clear-canvas':
-      if (engine.document.strokeCount > 0) {
+      if (engine.canClear()) {
         store.showDialog('clear-canvas');
       }
       break;
@@ -113,7 +114,7 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
       view.resetView();
       break;
     case 'fit-view':
-      view.fitTo(contentBounds(engine.document.strokes));
+      view.fitTo(engine.visibleBounds());
       break;
     case 'rotate-view':
       view.stepRotation(action.direction);
@@ -133,12 +134,21 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'toggle-gesture-guide':
       store.toggleGestureGuide();
       break;
+    case 'save':
+      context.save();
+      break;
+    case 'show-projects':
+      store.showDialog('projects');
+      break;
+    case 'show-export':
+      store.showDialog('export');
+      break;
   }
 }
 
 /** Installs the global keyboard shortcut handler. Dialogs handle their own keys while open. */
 export function useKeyboardShortcuts(context: ShortcutContext): void {
-  const { engine, toggleFullscreen, toggleCamera } = context;
+  const { engine, toggleFullscreen, toggleCamera, save } = context;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) {
@@ -163,7 +173,7 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
         return; // let sliders and other controls use their arrow keys
       }
       event.preventDefault();
-      dispatchShortcut(action, { engine, toggleFullscreen, toggleCamera });
+      dispatchShortcut(action, { engine, toggleFullscreen, toggleCamera, save });
     };
     const handleKeyUp = (event: KeyboardEvent): void => {
       if (event.key === ' ' && useEditorStore.getState().panOverride) {
@@ -183,5 +193,5 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [engine, toggleFullscreen, toggleCamera]);
+  }, [engine, toggleFullscreen, toggleCamera, save]);
 }

@@ -19,7 +19,10 @@ export type ShortcutAction =
   | { readonly type: 'toggle-inspector' }
   | { readonly type: 'show-shortcuts' }
   | { readonly type: 'toggle-camera' }
-  | { readonly type: 'toggle-gesture-guide' };
+  | { readonly type: 'toggle-gesture-guide' }
+  | { readonly type: 'save' }
+  | { readonly type: 'show-projects' }
+  | { readonly type: 'show-export' };
 
 /**
  * A key combination. `key` is compared case-insensitively against `KeyboardEvent.key`.
@@ -38,7 +41,7 @@ export interface KeyChord {
   readonly anyShift?: boolean;
 }
 
-export type ShortcutGroup = 'Tools' | 'Edit' | 'View' | 'Camera';
+export type ShortcutGroup = 'File' | 'Tools' | 'Edit' | 'View' | 'Camera';
 
 /** The fields of `KeyboardEvent` that shortcut matching depends on. */
 export interface KeyInput {
@@ -88,6 +91,27 @@ function toolBinding(tool: ToolId, key: string, description: string): ShortcutBi
 
 /** Single source of truth for keyboard shortcuts: used for dispatch, tooltips and the help dialog. */
 export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
+  {
+    id: 'save',
+    action: { type: 'save' },
+    chords: [{ key: 's', mod: true }],
+    description: 'Save now (drawings also save automatically)',
+    group: 'File',
+  },
+  {
+    id: 'show-projects',
+    action: { type: 'show-projects' },
+    chords: [{ key: 'o', mod: true }],
+    description: 'Open a drawing, start a new one or import',
+    group: 'File',
+  },
+  {
+    id: 'show-export',
+    action: { type: 'show-export' },
+    chords: [{ key: 'e', mod: true, shift: true }],
+    description: 'Export PNG, SVG or project file',
+    group: 'File',
+  },
   toolBinding('select', 'v', 'Select'),
   toolBinding('hand', 'h', 'Hand (pan)'),
   {

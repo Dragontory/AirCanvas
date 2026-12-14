@@ -8,20 +8,22 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 6 of 11.** The 2D drawing studio works with
-> mouse, pen and touch. The webcam pipeline tracks up to two hands locally, and you can **draw,
-> erase, pan, change tools and colours, undo and clear without touching the computer**: pinch to
-> draw, two fingers to erase, fist to pan, an open palm for the radial menu, two pinching hands
-> to pan, zoom and rotate. The gesture engine has been verified with real MediaPipe fixtures and
-> synthetic gesture recordings, **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md)
-> for exactly what exists and what is next.
+> **Project status: early development, iteration 7 of 11.** The 2D drawing studio works with
+> mouse, pen and touch, with **layers**, **automatic saving in the browser** (a reload reopens
+> your drawing) and **PNG, transparent PNG, SVG and project-file export**. The webcam pipeline
+> tracks up to two hands locally, and you can **draw, erase, pan, change tools and colours, undo
+> and clear without touching the computer**: pinch to draw, two fingers to erase, fist to pan, an
+> open palm for the radial menu, two pinching hands to pan, zoom and rotate. The gesture engine
+> has been verified with real MediaPipe fixtures and synthetic gesture recordings, **not yet with
+> a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what exists and what is next.
 
-![AirCanvas in iteration 6: the radial gesture menu open over a stroke, with Pen, Colour, Redo, Size, Canvas, Tools, Undo and Eraser around a close button, the camera preview showing an open palm, and the Hand tracking panel](docs/images/workspace-iteration-6.png)
+![AirCanvas in iteration 7: a drawing named Harbour study, marked Saved in the top bar, with blue waves on one layer crossing a coral band on a half-transparent, locked layer below, and the Layers panel listing Waves and Layer 1 at 50%](docs/images/workspace-iteration-7.png)
 
-<sub>Screenshot of the running application (iteration 6, headless Chromium, 1440×860). The hand is
-a **synthetic** landmark recording (a scripted sequence of poses) played back through the live
-pipeline, not a camera. The stroke was drawn by that recording's pinch, and the menu was opened
-by its open palm held still.</sub>
+<sub>Screenshot of the running application (iteration 7, headless Chromium, 1440×860, drawn with
+scripted mouse input). The waves are on the layer "Waves"; the coral band is on "Layer 1", locked
+and at 50% opacity. A pixel eraser on "Waves" cut the vertical blue line where it crosses the band
+and left the band itself untouched. Earlier screenshots of the hand-tracking features are in
+[docs/images](docs/images).</sub>
 
 ## Features
 
@@ -44,12 +46,25 @@ by its open palm held still.</sub>
 - **Smooth ink:** coalesced high-frequency pointer samples, distance-based decimation, and C¹-continuous
   midpoint Bézier curves.
 - **Vector document:** every stroke keeps timestamped samples, pressure, brush, colour, width,
-  opacity and layer id, ready for replay, export and re-processing later.
+  opacity and layer, ready for replay, export and re-processing.
+- **Layers:** up to 32. Create, rename, delete, reorder, hide, lock and set opacity in the Layers
+  tab; new strokes go on the highlighted layer. Erasers only affect their own layer, and locked
+  or hidden layers cannot be drawn on, selected or erased. Clear canvas spares locked layers.
 - **Non-destructive eraser:** eraser strokes are vectors composited with `destination-out`, so erasing is undoable.
-- **Undo/redo:** a command-pattern history covering drawing, erasing and clearing (with confirmation).
+- **Undo/redo:** a command-pattern history covering drawing, erasing, clearing (with
+  confirmation) and layer changes. Dragging the opacity slider is one undo step.
+- **Your work is kept:** the drawing is saved automatically in the browser (IndexedDB) a second
+  after each change, when you switch tabs and when you close the page; a reload or crash reopens
+  it. The save state is shown next to the drawing's name, which you can edit.
+- **Drawings:** a list of recent drawings with thumbnails (`Ctrl+O`): start a new one, reopen,
+  delete, or import a project file. Damaged or unsupported files are rejected with a list of
+  what is wrong.
+- **Export** (`Ctrl+Shift+E`): PNG at 1×, 2× or 4×, transparent PNG, SVG (vector paths, one group
+  per layer) and the editable project file (versioned JSON, documented in
+  [docs/project-format.md](docs/project-format.md)).
 - **Colour:** a curated palette, the system colour picker, hex entry and recent colours.
-- **Fast rendering:** committed strokes are cached, and only live strokes and previews are redrawn.
-  Cache rebuilds during zoom are adaptive. Frames are on demand via `requestAnimationFrame`, output
+- **Fast rendering:** committed strokes are cached in three layer caches (below, active, above),
+  and only live strokes and previews are redrawn. Cache rebuilds during zoom are adaptive. Frames are on demand via `requestAnimationFrame`, output
   is HiDPI, and the canvas does no work while idle.
 - **Keyboard first:** shortcuts for every tool, view and edit action, plus a built-in reference (`?`).
 
@@ -112,7 +127,8 @@ by its open palm held still.</sub>
 | Both palms open, hold 1 s       | Ask to clear the canvas (thumbs up clears, fist cancels)        |
 
 - **Radial menu:** opens at your fingertip and stays on screen. Pen, Colour (12 swatches), Redo,
-  Size (six presets), Canvas (zoom, fit, reset, clear), Tools (every other tool), Undo, Eraser.
+  Size (six presets), Canvas (zoom, fit, reset, clear, layers: new layer or switch layer),
+  Tools (every other tool), Undo, Eraser.
   Items are chosen by direction, so a small movement is enough; the centre goes back or closes.
   It also works with the mouse, and closes with Escape, after 12 s idle or when your hand leaves.
 - **Drawing hand:** right or left (Hand tracking → Gestures). With both hands in view, that hand
@@ -142,9 +158,8 @@ by its open palm held still.</sub>
 
 ### Planned
 
-Layers · IndexedDB projects and autosave · PNG/SVG/GLB export · AR drawing over the webcam feed ·
-3D spatial drawing · smart shape recognition · replay and timelapse · calibration wizard ·
-performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
+AR drawing over the webcam feed · smart shape recognition · 3D spatial drawing and GLB export ·
+replay and timelapse · settings and calibration wizard · performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start
 
@@ -192,6 +207,21 @@ left rail, then adjust its size, opacity and colour in the inspector on the righ
 also holds the canvas background and grid settings. Scroll to pan, hold Ctrl (⌘ on macOS) and
 scroll to zoom, and hold Alt and scroll to rotate. The zoom and rotation controls sit at the
 bottom right.
+
+### Layers, saving and export
+
+Open the **Layers** tab of the side panel. `+` adds a layer above the highlighted one, which is
+where new strokes go. Click a layer to make it active and double-click it (or use the Name
+field) to rename it. The eye hides a layer and the padlock locks it; the opacity slider, the
+arrows and the bin below the list change the highlighted layer. If you try to draw on a locked
+or hidden layer, a notice on the canvas offers to unlock or show it.
+
+Drawings save themselves: click the name in the top bar to rename one, and watch the status
+beside it (_Saving…_, _Saved_). `Ctrl+S` saves at once. The folder button (`Ctrl+O`) lists your
+drawings; there you can start a new one, reopen or delete one, and import a project file. The
+download button (`Ctrl+Shift+E`) exports the visible layers as PNG, transparent PNG or SVG, or
+the whole drawing as an editable `.aircanvas.json` project file. Drawings live in this browser
+profile only: export a project file as a backup or to move a drawing to another computer.
 
 ### Hand tracking
 
@@ -241,6 +271,9 @@ movement. Mouse and hands can both be used, but only one at a time acts on the c
 | Delete selection                    | `Delete` / `Backspace`           | `⌫`                |
 | Nudge selection (Shift: 10 px)      | arrow keys                       | same               |
 | Clear canvas (confirms)             | `Ctrl+Delete` / `Ctrl+Backspace` | `⌘⌫`               |
+| Save now                            | `Ctrl+S`                         | `⌘S`               |
+| Drawings (new, open, import)        | `Ctrl+O`                         | `⌘O`               |
+| Export                              | `Ctrl+Shift+E`                   | `⌘⇧E`              |
 | Cancel current action, or deselect  | `Esc`                            | `Esc`              |
 | Zoom in / out                       | `Ctrl+=` / `Ctrl+-`              | `⌘=` / `⌘-`        |
 | Zoom at cursor                      | `Ctrl` + wheel, or pinch         | `⌘` + wheel        |
@@ -272,7 +305,9 @@ flowchart LR
   Session -- "gesture events + cursor" --> HandInput["Hand input<br/>region mapping · stroke conditioner"]
   HandInput --> Engine
   HandInput --> View
-  Engine["Drawing engine<br/>document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
+  Engine["Drawing engine<br/>layers · document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · layer caches · previews · overlays"]
+  Engine -- "changes" --> Projects["Project manager<br/>autosave · recovery · export"]
+  Projects <--> DB[("IndexedDB")]
   View --> Renderer
   Engine -- "discrete snapshots" --> UI["React UI"]
   Store["Editor store<br/>tool · colour · canvas · panels"] --> Pointer
@@ -286,21 +321,25 @@ flowchart LR
 | --------- | ---------------------------------------------------------------------------------- |
 | UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)     |
 | State     | Zustand 5 (UI state) + framework-free drawing engine (document state)              |
-| Rendering | Canvas 2D: incremental bake cache, adaptive re-rasterisation under view transforms |
+| Rendering | Canvas 2D: three layer caches, adaptive re-rasterisation under view transforms     |
+| Storage   | IndexedDB (drawings, thumbnails); versioned JSON project format; SVG/PNG export    |
 | Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom         |
 | CI        | GitHub Actions on Ubuntu and Windows                                               |
 | Tracking  | MediaPipe Tasks Vision 1.4 (WASM / WebGL) in a Web Worker, local model and runtime |
-| Planned   | Three.js / React Three Fiber, IndexedDB, optional Python lab                       |
+| Planned   | Three.js / React Three Fiber, optional Python lab                                  |
 
 ### Project structure
 
 ```
 src/
-  app/         Composition root, engine context, shortcut table
+  app/         Composition root, engine/project/tracking contexts, shortcut table, hand menu
   math/        Vectors, affine and similarity transforms, bounds, polygons, seeded PRNG
   view/        View-transform operations: zoom/rotate at anchor, fit, adaptive grid spacing
-  engine/      Stroke model, brushes, shapes, hit testing, commands, history, selection
-  render/      Canvas renderer, background/grid, paths, pencil texture, HiDPI sizing
+  engine/      Layers and strokes, brushes, shapes, hit testing, commands, history, selection
+  render/      Canvas renderer, layer compositing, background/grid, paths, pencil texture,
+               HiDPI sizing
+  project/     Project format and validation, IndexedDB storage, autosave and recovery,
+               PNG/SVG export
   input/       Tool sessions shared by mouse and hands; pointer and wheel input; hand input;
                radial menu geometry and controller
   gestures/    Gesture features, classifier, per-hand state machine, two-hand coordinator,
@@ -311,8 +350,8 @@ src/
   signal/      Filters (EMA, One Euro, Kalman), presets, Catmull-Rom, RDP, stroke conditioner,
                synthetic benchmark
   state/       Zustand editor and view stores, tool model, palette, pointer readout
-  components/  UI: layout, canvas, inspector, dialogs, primitives
-  hooks/       Fullscreen, keyboard shortcuts, draft inputs, unload guard
+  components/  UI: layout, canvas, inspector, layers, project, dialogs, primitives
+  hooks/       Fullscreen, keyboard shortcuts, draft inputs, saving on page hide/close
   test/        Test setup, canvas stub, fake camera and worker, synthetic and real hand fixtures
 docs/          Technical documentation; benchmarks/ holds generated results
 scripts/       setup-model.mjs (model download with checksum), bench-filters.mjs (benchmark)
@@ -335,8 +374,10 @@ vite/          Vite plugin serving the MediaPipe WASM runtime locally
 ## Documentation
 
 - [Architecture](docs/architecture.md): system design, tracking decision record, module boundaries
-- [Drawing engine](docs/drawing-engine.md): data model, coordinate systems and view transform,
-  smoothing, hit testing, compositing, caching
+- [Drawing engine](docs/drawing-engine.md): data model and layers, coordinate systems and view
+  transform, smoothing, hit testing, compositing, layer caches
+- [Projects, storage and export](docs/project-format.md): file format, validation and
+  migrations, autosave and recovery, PNG and SVG export
 - [Computer vision](docs/computer-vision.md): camera, frame pipeline, landmarks, hand model,
   identity, metrics, privacy, assets and licences, recording format, Windows troubleshooting
 - [Signal processing](docs/signal-processing.md): filters with derivations, Catmull-Rom and
@@ -353,9 +394,10 @@ MediaPipe library contains a usage-metrics logger (it sends usage information, n
 Google about once a minute); AirCanvas blocks it inside the tracking worker and with a
 `connect-src 'self'` Content-Security-Policy, and shows the number of blocked requests in the
 panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
+Drawings are stored in your browser's IndexedDB and leave it only when you export them.
 Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
-## Known limitations (iteration 6)
+## Known limitations (iteration 7)
 
 - **Gestures have not been tried in front of a physical webcam yet.** The classifier was checked
   against real MediaPipe output for five photos, but none of them shows a pinch. The pinch
@@ -368,10 +410,14 @@ Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
   physical webcam and may need retuning.
 - Hand tracking has been verified with Chromium's fake camera (still photos), **not yet with a
   physical webcam**. Performance on real Windows hardware has not been measured.
-- Drawings are not saved. The browser warns before you leave a page with strokes on it.
-  Autosave arrives in iteration 7.
-- No export yet (iteration 7).
-- One implicit layer (layers arrive in iteration 7).
+- Drawings are stored in this browser profile only. Browsers may delete site data under storage
+  pressure, and clearing site data deletes them: export a project file to keep a backup.
+- Two tabs editing the same drawing overwrite each other's saves (the last save wins).
+- The undo history is not saved: after a reload or reopening a drawing, earlier steps cannot be
+  undone. Hiding and locking layers are not undo steps.
+- SVG export: the pencil's grain becomes flat colour, and highlighters use CSS blend modes,
+  which some vector editors ignore. Exported SVGs were checked in Chromium only.
+- While strokes are being dragged, they are drawn above all layers until released.
 - Selections can be moved and deleted, but not yet scaled, rotated or recoloured.
 - Two-finger touch pinch and rotate are not supported yet. Trackpad pinch works (as Ctrl + wheel),
   and so does the two-handed gesture zoom.

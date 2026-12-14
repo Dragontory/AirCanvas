@@ -6,6 +6,8 @@
 export interface RecordedCall {
   readonly method: string;
   readonly args: readonly unknown[];
+  /** For `drawImage`: the context's `globalAlpha` when the image was drawn. */
+  readonly alpha?: number;
 }
 
 export interface RecordingContext {
@@ -31,6 +33,12 @@ function createRecordingContext(canvas: HTMLCanvasElement): unknown {
         return (text: string) => {
           recording.calls.push({ method: property, args: [text] });
           return { width: text.length * 6 };
+        };
+      }
+      if (property === 'drawImage') {
+        return (...args: unknown[]) => {
+          const alpha = typeof target.globalAlpha === 'number' ? target.globalAlpha : 1;
+          recording.calls.push({ method: property, args, alpha });
         };
       }
       return (...args: unknown[]) => {

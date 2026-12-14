@@ -64,15 +64,17 @@ flowchart LR
       Pointer["Pointer + wheel input<br/>mouse · pen · touch"]
       Session["Hand tracking session<br/>identity · hand model · cursor filters · gestures · metrics · recorder"]
       Hands["Hand input<br/>region mapping → tool sessions → stroke conditioner"]
-      Engine["Drawing engine<br/>document · commands · history · selection"]
-      Renderer["Canvas renderer<br/>background · cache · previews · overlays"]
+      Engine["Drawing engine<br/>layers · document · commands · history · selection"]
+      Renderer["Canvas renderer<br/>background · layer caches · previews · overlays"]
+      Projects["Project manager<br/>autosave · recovery · import · export"]
     end
     subgraph Worker["Web Worker"]
       Tracker["MediaPipe Hand Landmarker<br/>WASM (CPU) or WebGL (GPU)"]
     end
     Camera["Camera (getUserMedia)"]
   end
-  Storage[("IndexedDB / localStorage<br/>(planned)")]
+  Storage[("IndexedDB<br/>drawings + thumbnails")]
+  Files[["Downloads<br/>PNG · SVG · project JSON"]]
 
   Pointer --> Engine
   Hands --> Engine
@@ -88,7 +90,10 @@ flowchart LR
   View --> UI
   Engine -- "discrete snapshots" --> UI
   Engine -- "change events" --> Renderer
-  Engine <--> Storage
+  Engine -- "changes" --> Projects
+  Store -- "name · canvas settings" --> Projects
+  Projects <--> Storage
+  Projects --> Files
 ```
 
 ## 4. Module boundaries
@@ -98,10 +103,15 @@ src/
   math/        Pure geometry: vectors, affine matrices, similarity transforms, bounds, polygons,
                seeded PRNG. Depends on nothing.
   view/        Pure view-transform operations (zoom/rotate at anchor, fit, grid spacing).
-  engine/      Drawing data model, brushes, shapes, hit testing, commands, undo history,
-               selection, engine facade. Depends only on math/. No DOM access, no React.
+  engine/      Drawing data model (layers and strokes), brushes, shapes, hit testing, commands,
+               undo history, selection, engine facade. Depends only on math/. No DOM, no React.
   render/      Canvas 2D rendering: background/grid, stroke and shape paths, pencil texture,
-               cache policy, overlays, backing-store sizing. No React.
+               layer compositing and the three layer caches, overlays, backing-store sizing.
+               No React.
+  project/     The versioned project format (encode, validate, migrate), storage (IndexedDB
+               adapter, in-memory implementation), the ProjectManager (autosave, recovery,
+               recent drawings, import) and exports (PNG via render/'s compositor, SVG through
+               the same path tracers, downloads). No React.
   input/       Device-independent tool sessions (what a press does with each tool) and the
                adapters that drive them: pointer and wheel, and hand input (gesture events →
                sessions, region mapping, stroke conditioning, the two-hand view transform,
@@ -126,9 +136,11 @@ src/
                the HandTrackingSession that ties camera, worker and hands/ together, stats,
                recording playback and the network guard. No React.
   state/       Zustand stores for UI-level editor state and the view, tool model, observables.
-  hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, unload).
-  app/         Composition root: App, engine context, keyboard shortcut table.
-  components/  React components, grouped by region (layout, canvas, inspector, dialogs, ui).
+  hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, page lifecycle → saving).
+  app/         Composition root: App, engine/project/tracking contexts, keyboard shortcut table,
+               the hand menu tree.
+  components/  React components, grouped by region (layout, canvas, inspector, layers, project,
+               dialogs, ui).
   utils/       Small framework-free utilities (colour parsing, class names).
   test/        Test setup, canvas stub, shared fixtures.
 ```
@@ -163,6 +175,9 @@ Dependency rules:
 | State                                                            | Owner                                                                     | Why                                                               |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Strokes, history, in-progress stroke, selection, transient edits | `DrawingEngine`                                                           | High-volume data; must not cause React renders                    |
+| Layers and the active layer                                      | `DrawingEngine` (published in the snapshot)                               | Part of the document; the Layers panel re-renders only on change  |
+| Open drawing id, save status, recent drawings, notices           | `ProjectManager.store`                                                    | Discrete; React subscribes with selectors                         |
+| Stored drawings                                                  | IndexedDB (`summaries`, `files`)                                          | Survives reloads and crashes; see `project-format.md`             |
 | View transform (zoom, pan, rotation), viewport size              | `viewStore`                                                               | Changes at input rate; renderer reads it imperatively             |
 | Tool, colour, per-tool settings, eraser mode, background, panels | `editorStore`                                                             | UI state shared across components; selector-based subscriptions   |
 | Pointer position readout                                         | `pointerReadout`                                                          | Updated at input rate; written straight to the DOM                |
@@ -192,15 +207,28 @@ The engine exposes two notification channels on purpose:
 
 See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 
-1. Committed strokes live in an offscreen **bake** canvas, rasterised for a particular view. A new
-   stroke is rasterised onto it once.
-2. The visible canvas is recomposed only when something changed: background and grid, the bake
-   (through `D·V_now·(D·V_bake)⁻¹` if the view moved), transient previews, the live stroke and
-   overlays, scheduled with `requestAnimationFrame` (at most one frame per display refresh, zero
-   when idle).
-3. Structural edits (undo, delete, move, clear) invalidate the bake, which is rebuilt lazily.
-4. View changes either rebuild the bake immediately (when the last rebuild took ≤ 6 ms) or reuse the
-   transformed bitmap and rebuild once the view settles (an adaptive policy with measured cost).
+1. Committed strokes live in three offscreen **layer caches** (layers below the active one, the
+   active layer, layers above), rasterised for a particular view. A new stroke is rasterised onto
+   the active cache once. Each layer is composited in isolation, so erasers cut only their own
+   layer.
+2. The visible canvas is recomposed only when something changed: background and grid, the
+   caches (through `D·V_now·(D·V_bake)⁻¹` if the view moved) with the active layer between the
+   others, the live stroke, transient previews and overlays, scheduled with
+   `requestAnimationFrame` (at most one frame per display refresh, zero when idle).
+3. Structural edits (undo, delete, move, clear) invalidate only the caches holding the affected
+   layers, which are rebuilt lazily.
+4. View changes either rebuild the caches immediately (when the last rebuild took ≤ 6 ms) or
+   reuse the transformed bitmaps and rebuild once the view settles (an adaptive policy with
+   measured cost).
+
+## 6a. Projects and persistence
+
+See [`project-format.md`](project-format.md). The `ProjectManager` listens to the engine
+(strokes and layers), the editor store (name, background, grid) and the view store. Each change
+schedules an autosave 1 s later (at most 8 s while edits continue); the page lifecycle hook
+saves on tab hide and close. Files and the database share one versioned JSON format that is
+validated on every read, so damaged data is reported, never loaded. Exports reuse the renderer's
+layer compositor (PNG) and path tracers (SVG).
 
 ## 7. Real-time pipeline for hand tracking
 

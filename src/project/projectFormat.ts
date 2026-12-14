@@ -1,0 +1,657 @@
+import { shapeOutline } from '../engine/shapes';
+import {
+  MAX_LAYERS,
+  MAX_LAYER_NAME_LENGTH,
+  type BrushKind,
+  type Layer,
+  type ShapeDescriptor,
+  type Stroke,
+  type StrokePoint,
+} from '../engine/types';
+import type { Similarity } from '../math/similarity';
+import type { GridStyle } from '../render/background';
+import { normalizeHexColor } from '../utils/color';
+import { clampZoom } from '../view/viewTransform';
+
+/**
+ * The AirCanvas project file: a versioned JSON document holding everything needed to rebuild a
+ * drawing — layers, strokes (with their timestamps), canvas settings and the view.
+ *
+ * The same structure is stored in IndexedDB and written to `.aircanvas.json` files, and both go
+ * through the same validation when read, so a corrupted database record is caught just like a
+ * damaged file. See docs/project-format.md for the specification.
+ */
+export const PROJECT_FORMAT = 'aircanvas/project';
+export const PROJECT_VERSION = 1;
+export const PROJECT_FILE_EXTENSION = '.aircanvas.json';
+export const PROJECT_MIME_TYPE = 'application/json';
+
+/** Limits that keep a hostile or damaged file from exhausting memory. */
+export const PROJECT_LIMITS = {
+  maxFileBytes: 200 * 1024 * 1024,
+  maxStrokes: 200_000,
+  maxPoints: 10_000_000,
+  maxStrokeWidth: 1000,
+  maxNameLength: 80,
+} as const;
+
+/** At most this many problems are reported for one file. */
+export const MAX_REPORTED_ISSUES = 12;
+
+export type BackgroundPresetName = 'dark' | 'light' | 'transparent' | 'custom';
+
+export interface ProjectCanvasSettings {
+  readonly background: BackgroundPresetName;
+  /** The custom background colour (kept even while another preset is chosen). */
+  readonly customBackground: string;
+  readonly grid: GridStyle;
+}
+
+/** A drawing as the application uses it (decoded, validated). */
+export interface Project {
+  readonly name: string;
+  /** ISO 8601 timestamps. */
+  readonly createdAt: string;
+  readonly modifiedAt: string;
+  readonly canvas: ProjectCanvasSettings;
+  readonly view: Similarity;
+  readonly activeLayerId: string;
+  readonly layers: readonly Layer[];
+  readonly strokes: readonly Stroke[];
+}
+
+// -----------------------------------------------------------------------------------------------
+// File structure (version 1)
+// -----------------------------------------------------------------------------------------------
+
+export interface ProjectFileStroke {
+  readonly id: string;
+  readonly layerId: string;
+  readonly brush: BrushKind;
+  readonly color: string;
+  readonly width: number;
+  readonly opacity: number;
+  /** Epoch milliseconds when the stroke began. */
+  readonly startedAt: number;
+  /** Freehand strokes: flat samples `[x, y, t, pressure, x, y, t, pressure, …]`. */
+  readonly points?: readonly number[];
+  /** Shape strokes: the exact shape; its outline is rebuilt when the file is read. */
+  readonly shape?: ShapeDescriptor;
+  /** Shape strokes: milliseconds from the start of the drag to its end. */
+  readonly duration?: number;
+}
+
+export interface ProjectFile {
+  readonly format: typeof PROJECT_FORMAT;
+  readonly version: typeof PROJECT_VERSION;
+  readonly generator: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly modifiedAt: string;
+  readonly canvas: ProjectCanvasSettings;
+  readonly view: Similarity;
+  readonly activeLayerId: string;
+  readonly layers: readonly Layer[];
+  readonly strokes: readonly ProjectFileStroke[];
+}
+
+export const GENERATOR = 'AirCanvas';
+
+const BRUSHES: readonly BrushKind[] = ['pen', 'pencil', 'marker', 'highlighter', 'eraser'];
+const BACKGROUNDS: readonly BackgroundPresetName[] = ['dark', 'light', 'transparent', 'custom'];
+const GRIDS: readonly GridStyle[] = ['dots', 'lines', 'none'];
+
+/** Rounds to `digits` decimals. Coordinates keep 1/100 world unit: far below a visible pixel. */
+function round(value: number, digits: number): number {
+  const factor = 10 ** digits;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+const roundXY = (value: number): number => round(value, 2);
+
+function roundShape(shape: ShapeDescriptor): ShapeDescriptor {
+  const vec = (v: { x: number; y: number }) => ({ x: roundXY(v.x), y: roundXY(v.y) });
+  if (shape.kind === 'line') {
+    return { kind: 'line', start: vec(shape.start), end: vec(shape.end) };
+  }
+  return {
+    kind: shape.kind,
+    center: vec(shape.center),
+    halfWidth: roundXY(shape.halfWidth),
+    halfHeight: roundXY(shape.halfHeight),
+    rotation: round(shape.rotation, 6),
+  };
+}
+
+function encodeStroke(stroke: Stroke): ProjectFileStroke {
+  const base = {
+    id: stroke.id,
+    layerId: stroke.layerId,
+    brush: stroke.brush,
+    color: stroke.color,
+    width: round(stroke.width, 2),
+    opacity: round(stroke.opacity, 3),
+    startedAt: Math.round(stroke.startedAt),
+  };
+  if (stroke.shape !== undefined) {
+    return {
+      ...base,
+      shape: roundShape(stroke.shape),
+      duration: round(stroke.points[0]?.t ?? 0, 1),
+    };
+  }
+  const points: number[] = [];
+  for (const point of stroke.points) {
+    points.push(roundXY(point.x), roundXY(point.y), round(point.t, 1), round(point.pressure, 3));
+  }
+  return { ...base, points };
+}
+
+/** Converts a project to its file structure (version {@link PROJECT_VERSION}). */
+export function encodeProject(project: Project): ProjectFile {
+  return {
+    format: PROJECT_FORMAT,
+    version: PROJECT_VERSION,
+    generator: GENERATOR,
+    name: project.name,
+    createdAt: project.createdAt,
+    modifiedAt: project.modifiedAt,
+    // Properties are listed explicitly so files always have the same key order.
+    canvas: {
+      background: project.canvas.background,
+      customBackground: project.canvas.customBackground,
+      grid: project.canvas.grid,
+    },
+    view: {
+      scale: project.view.scale,
+      rotation: project.view.rotation,
+      tx: project.view.tx,
+      ty: project.view.ty,
+    },
+    activeLayerId: project.activeLayerId,
+    layers: project.layers.map((layer) => ({
+      id: layer.id,
+      name: layer.name,
+      visible: layer.visible,
+      locked: layer.locked,
+      opacity: round(layer.opacity, 3),
+    })),
+    strokes: project.strokes.map(encodeStroke),
+  };
+}
+
+/**
+ * Serialises a project as JSON text. The structure is indented for readability, but each layer
+ * and each stroke is kept on a single line: a stroke's samples would otherwise take one line per
+ * number, multiplying the file size and making it impossible to read.
+ */
+export function serializeProject(project: Project): string {
+  const file = encodeProject(project);
+  const { layers, strokes, ...header } = file;
+  const headerJson = JSON.stringify(header, null, 2);
+  const list = (items: readonly unknown[]): string =>
+    items.length === 0
+      ? '[]'
+      : `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]`;
+  return `${headerJson.slice(0, -2)},\n  "layers": ${list(layers)},\n  "strokes": ${list(strokes)}\n}\n`;
+}
+
+// -----------------------------------------------------------------------------------------------
+// Reading
+// -----------------------------------------------------------------------------------------------
+
+/** A file that cannot be read as a project. `issues` lists problems with their location. */
+export class ProjectFormatError extends Error {
+  readonly issues: readonly string[];
+
+  constructor(message: string, issues: readonly string[] = []) {
+    super(message);
+    this.name = 'ProjectFormatError';
+    this.issues = issues;
+  }
+}
+
+type JsonObject = Record<string, unknown>;
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Upgrades the data of version `n` to version `n + 1`. */
+export type ProjectMigration = (data: JsonObject) => JsonObject;
+
+/**
+ * Migrations keyed by the version they upgrade *from*. Version 1 is the first published format,
+ * so there are none yet; when the format changes, the new version gets a migration here and
+ * older files keep opening.
+ */
+export const PROJECT_MIGRATIONS: Readonly<Record<number, ProjectMigration>> = {};
+
+/** Brings data of any supported version up to `current` by applying migrations in sequence. */
+export function migrateProject(
+  data: JsonObject,
+  migrations: Readonly<Record<number, ProjectMigration>> = PROJECT_MIGRATIONS,
+  current: number = PROJECT_VERSION,
+): JsonObject {
+  const version = data.version;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    throw new ProjectFormatError('The project file has no valid format version.', [
+      'version: expected a positive whole number',
+    ]);
+  }
+  if (version > current) {
+    throw new ProjectFormatError(
+      `This project was saved by a newer version of AirCanvas (format version ${version}). ` +
+        `This version can open format ${current} and older.`,
+    );
+  }
+  let migrated = data;
+  for (let from = version; from < current; from += 1) {
+    const migrate = migrations[from];
+    if (migrate === undefined) {
+      throw new ProjectFormatError(`Format version ${from} is not supported.`);
+    }
+    migrated = { ...migrate(migrated), version: from + 1 };
+  }
+  return migrated;
+}
+
+/** Collects problems with their path instead of stopping at the first. */
+class Issues {
+  readonly list: string[] = [];
+  private truncated = false;
+
+  add(path: string, message: string): void {
+    if (this.list.length < MAX_REPORTED_ISSUES) {
+      this.list.push(`${path}: ${message}`);
+    } else {
+      this.truncated = true;
+    }
+  }
+
+  get full(): boolean {
+    return this.list.length >= MAX_REPORTED_ISSUES;
+  }
+
+  throwIfAny(): void {
+    if (this.list.length === 0) {
+      return;
+    }
+    const count = this.truncated ? `more than ${MAX_REPORTED_ISSUES}` : String(this.list.length);
+    const noun = this.list.length === 1 && !this.truncated ? 'problem' : 'problems';
+    throw new ProjectFormatError(
+      `This project file is damaged or was edited incorrectly (${count} ${noun}).`,
+      this.list,
+    );
+  }
+}
+
+const finite = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
+function readVec(value: unknown, path: string, issues: Issues): { x: number; y: number } | null {
+  if (!isObject(value) || !finite(value.x) || !finite(value.y)) {
+    issues.add(path, 'expected { "x": number, "y": number }');
+    return null;
+  }
+  return { x: value.x, y: value.y };
+}
+
+function readShape(value: unknown, path: string, issues: Issues): ShapeDescriptor | null {
+  if (!isObject(value)) {
+    issues.add(path, 'expected an object');
+    return null;
+  }
+  if (value.kind === 'line') {
+    const start = readVec(value.start, `${path}.start`, issues);
+    const end = readVec(value.end, `${path}.end`, issues);
+    return start === null || end === null ? null : { kind: 'line', start, end };
+  }
+  if (value.kind === 'rectangle' || value.kind === 'ellipse') {
+    const center = readVec(value.center, `${path}.center`, issues);
+    let valid = center !== null;
+    for (const key of ['halfWidth', 'halfHeight'] as const) {
+      const size = value[key];
+      if (!finite(size) || size < 0) {
+        issues.add(`${path}.${key}`, 'expected a number ≥ 0');
+        valid = false;
+      }
+    }
+    if (!finite(value.rotation)) {
+      issues.add(`${path}.rotation`, 'expected a number (radians)');
+      valid = false;
+    }
+    return valid && center !== null
+      ? {
+          kind: value.kind,
+          center,
+          halfWidth: value.halfWidth as number,
+          halfHeight: value.halfHeight as number,
+          rotation: value.rotation as number,
+        }
+      : null;
+  }
+  issues.add(`${path}.kind`, 'expected "line", "rectangle" or "ellipse"');
+  return null;
+}
+
+function readPoints(value: unknown, path: string, issues: Issues): StrokePoint[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length % 4 !== 0) {
+    issues.add(path, 'expected a non-empty list of [x, y, t, pressure] numbers (a multiple of 4)');
+    return null;
+  }
+  const points: StrokePoint[] = [];
+  for (let index = 0; index < value.length; index += 4) {
+    const [x, y, t, pressure] = value.slice(index, index + 4) as unknown[];
+    if (!finite(x) || !finite(y) || !finite(t) || !finite(pressure)) {
+      issues.add(`${path}[${index / 4}]`, 'sample values must be finite numbers');
+      return null;
+    }
+    if (pressure < 0 || pressure > 1) {
+      issues.add(`${path}[${index / 4}]`, 'pressure must be between 0 and 1');
+      return null;
+    }
+    points.push({ x, y, t, pressure });
+  }
+  return points;
+}
+
+function readStroke(
+  value: unknown,
+  path: string,
+  layerIds: ReadonlySet<string>,
+  issues: Issues,
+): Stroke | null {
+  if (!isObject(value)) {
+    issues.add(path, 'expected an object');
+    return null;
+  }
+  const before = issues.list.length;
+  const { id, layerId, brush, color, width, opacity, startedAt } = value;
+  if (typeof id !== 'string' || id.length === 0) {
+    issues.add(`${path}.id`, 'expected a non-empty string');
+  }
+  if (typeof layerId !== 'string' || !layerIds.has(layerId)) {
+    issues.add(
+      `${path}.layerId`,
+      `refers to a layer that does not exist (${JSON.stringify(layerId)})`,
+    );
+  }
+  if (!BRUSHES.includes(brush as BrushKind)) {
+    issues.add(
+      `${path}.brush`,
+      `unsupported brush ${JSON.stringify(brush)} (expected ${BRUSHES.join(', ')})`,
+    );
+  }
+  const normalizedColor = typeof color === 'string' ? normalizeHexColor(color) : null;
+  if (normalizedColor === null) {
+    issues.add(`${path}.color`, 'expected a hex colour such as "#e8655a"');
+  }
+  if (!finite(width) || width <= 0 || width > PROJECT_LIMITS.maxStrokeWidth) {
+    issues.add(`${path}.width`, `expected a number in (0, ${PROJECT_LIMITS.maxStrokeWidth}]`);
+  }
+  if (!finite(opacity) || opacity <= 0 || opacity > 1) {
+    issues.add(`${path}.opacity`, 'expected a number in (0, 1]');
+  }
+  if (!finite(startedAt) || startedAt < 0) {
+    issues.add(`${path}.startedAt`, 'expected a timestamp in milliseconds');
+  }
+
+  let points: StrokePoint[] | null = null;
+  let shape: ShapeDescriptor | null = null;
+  if (value.shape !== undefined) {
+    shape = readShape(value.shape, `${path}.shape`, issues);
+    const duration = value.duration ?? 0;
+    if (!finite(duration) || duration < 0) {
+      issues.add(`${path}.duration`, 'expected a number of milliseconds ≥ 0');
+    } else if (shape !== null) {
+      points = shapeOutline(shape).map(({ x, y }) => ({ x, y, t: duration, pressure: 0.5 }));
+    }
+  } else {
+    points = readPoints(value.points, `${path}.points`, issues);
+  }
+  if (issues.list.length > before || points === null) {
+    return null;
+  }
+  return {
+    id: id as string,
+    layerId: layerId as string,
+    brush: brush as BrushKind,
+    color: normalizedColor!,
+    width: width as number,
+    opacity: opacity as number,
+    startedAt: startedAt as number,
+    points,
+    ...(shape === null ? {} : { shape }),
+  };
+}
+
+/**
+ * Reads the layer list. `ids` also holds the ids of layers rejected for other reasons, so their
+ * strokes are not additionally reported as referring to a missing layer.
+ */
+function readLayers(value: unknown, issues: Issues): { layers: Layer[]; ids: Set<string> } {
+  const layers: Layer[] = [];
+  const seen = new Set<string>();
+  if (!Array.isArray(value) || value.length === 0) {
+    issues.add('layers', 'expected a non-empty list of layers');
+    return { layers, ids: seen };
+  }
+  if (value.length > MAX_LAYERS) {
+    issues.add('layers', `at most ${MAX_LAYERS} layers are supported (found ${value.length})`);
+    return { layers, ids: seen };
+  }
+  value.forEach((entry: unknown, index) => {
+    const path = `layers[${index}]`;
+    if (!isObject(entry)) {
+      issues.add(path, 'expected an object');
+      return;
+    }
+    const { id, name, visible, locked, opacity } = entry;
+    let valid = true;
+    const fail = (key: string, message: string): void => {
+      issues.add(`${path}.${key}`, message);
+      valid = false;
+    };
+    if (typeof id !== 'string' || id.length === 0) {
+      fail('id', 'expected a non-empty string');
+    } else if (seen.has(id)) {
+      fail('id', `duplicate layer id ${JSON.stringify(id)}`);
+    } else {
+      seen.add(id);
+    }
+    if (typeof name !== 'string') {
+      fail('name', 'expected a string');
+    }
+    if (typeof visible !== 'boolean') {
+      fail('visible', 'expected true or false');
+    }
+    if (typeof locked !== 'boolean') {
+      fail('locked', 'expected true or false');
+    }
+    if (!finite(opacity) || opacity < 0 || opacity > 1) {
+      fail('opacity', 'expected a number between 0 and 1');
+    }
+    if (valid) {
+      const cleaned = (name as string).replace(/\s+/g, ' ').trim().slice(0, MAX_LAYER_NAME_LENGTH);
+      layers.push({
+        id: id as string,
+        name: cleaned.length > 0 ? cleaned : `Layer ${index + 1}`,
+        visible: visible as boolean,
+        locked: locked as boolean,
+        opacity: opacity as number,
+      });
+    }
+  });
+  return { layers, ids: seen };
+}
+
+function readTimestamp(value: unknown, path: string, issues: Issues, fallback: string): string {
+  if (value === undefined) {
+    return fallback;
+  }
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+    issues.add(path, 'expected an ISO 8601 date');
+    return fallback;
+  }
+  return new Date(value).toISOString();
+}
+
+function readCanvas(value: unknown, issues: Issues): ProjectCanvasSettings {
+  const defaults: ProjectCanvasSettings = {
+    background: 'dark',
+    customBackground: '#24304a',
+    grid: 'dots',
+  };
+  if (value === undefined) {
+    return defaults;
+  }
+  if (!isObject(value)) {
+    issues.add('canvas', 'expected an object');
+    return defaults;
+  }
+  const background = value.background ?? defaults.background;
+  const grid = value.grid ?? defaults.grid;
+  const custom =
+    typeof value.customBackground === 'string'
+      ? normalizeHexColor(value.customBackground)
+      : value.customBackground === undefined
+        ? defaults.customBackground
+        : null;
+  if (!BACKGROUNDS.includes(background as BackgroundPresetName)) {
+    issues.add('canvas.background', `expected one of ${BACKGROUNDS.join(', ')}`);
+  }
+  if (!GRIDS.includes(grid as GridStyle)) {
+    issues.add('canvas.grid', `expected one of ${GRIDS.join(', ')}`);
+  }
+  if (custom === null) {
+    issues.add('canvas.customBackground', 'expected a hex colour');
+  }
+  return {
+    background: background as BackgroundPresetName,
+    grid: grid as GridStyle,
+    customBackground: custom ?? defaults.customBackground,
+  };
+}
+
+function readView(value: unknown, issues: Issues): Similarity {
+  const identity: Similarity = { scale: 1, rotation: 0, tx: 0, ty: 0 };
+  if (value === undefined) {
+    return identity;
+  }
+  if (
+    !isObject(value) ||
+    !finite(value.scale) ||
+    value.scale <= 0 ||
+    !finite(value.rotation) ||
+    !finite(value.tx) ||
+    !finite(value.ty)
+  ) {
+    issues.add('view', 'expected { scale > 0, rotation, tx, ty } numbers');
+    return identity;
+  }
+  return { scale: clampZoom(value.scale), rotation: value.rotation, tx: value.tx, ty: value.ty };
+}
+
+/**
+ * Validates and decodes parsed JSON as a project, migrating older versions. Throws a
+ * {@link ProjectFormatError} that names every problem found (up to {@link MAX_REPORTED_ISSUES}).
+ *
+ * Unknown properties are ignored, so files written by a newer version with optional additions
+ * still open. Optional sections (canvas, view, timestamps, active layer) fall back to defaults.
+ */
+export function parseProject(input: unknown, now: Date = new Date()): Project {
+  if (!isObject(input)) {
+    throw new ProjectFormatError('This file is not an AirCanvas project (expected a JSON object).');
+  }
+  if (input.format === 'aircanvas/hand-landmarks') {
+    throw new ProjectFormatError(
+      'This is a hand-tracking recording, not a drawing. Open it from Hand tracking → Playback.',
+    );
+  }
+  if (input.format !== PROJECT_FORMAT) {
+    throw new ProjectFormatError(
+      `This file is not an AirCanvas project (its "format" is ${JSON.stringify(input.format ?? null)}, expected "${PROJECT_FORMAT}").`,
+    );
+  }
+  const data = migrateProject(input);
+  const issues = new Issues();
+
+  const nowIso = now.toISOString();
+  let name = 'Untitled drawing';
+  if (typeof data.name === 'string') {
+    const cleaned = data.name.replace(/\s+/g, ' ').trim().slice(0, PROJECT_LIMITS.maxNameLength);
+    name = cleaned.trim().length > 0 ? cleaned.trim() : name;
+  } else if (data.name !== undefined) {
+    issues.add('name', 'expected a string');
+  }
+  const createdAt = readTimestamp(data.createdAt, 'createdAt', issues, nowIso);
+  const modifiedAt = readTimestamp(data.modifiedAt, 'modifiedAt', issues, createdAt);
+  const canvas = readCanvas(data.canvas, issues);
+  const view = readView(data.view, issues);
+  const { layers, ids: layerIds } = readLayers(data.layers, issues);
+
+  const strokes: Stroke[] = [];
+  if (!Array.isArray(data.strokes)) {
+    issues.add('strokes', 'expected a list of strokes');
+  } else if (data.strokes.length > PROJECT_LIMITS.maxStrokes) {
+    issues.add('strokes', `at most ${PROJECT_LIMITS.maxStrokes} strokes are supported`);
+  } else {
+    const ids = new Set<string>();
+    let pointTotal = 0;
+    for (const [index, entry] of (data.strokes as unknown[]).entries()) {
+      if (issues.full) {
+        issues.add(`strokes[${index}]`, 'not checked');
+        break;
+      }
+      const stroke = readStroke(entry, `strokes[${index}]`, layerIds, issues);
+      if (stroke === null) {
+        continue;
+      }
+      if (ids.has(stroke.id)) {
+        issues.add(`strokes[${index}].id`, `duplicate stroke id ${JSON.stringify(stroke.id)}`);
+        continue;
+      }
+      pointTotal += stroke.points.length;
+      if (pointTotal > PROJECT_LIMITS.maxPoints) {
+        issues.add('strokes', `more than ${PROJECT_LIMITS.maxPoints} samples in total`);
+        break;
+      }
+      ids.add(stroke.id);
+      strokes.push(stroke);
+    }
+  }
+  issues.throwIfAny();
+
+  const active =
+    typeof data.activeLayerId === 'string' && layerIds.has(data.activeLayerId)
+      ? data.activeLayerId
+      : layers.at(-1)!.id;
+  return { name, createdAt, modifiedAt, canvas, view, activeLayerId: active, layers, strokes };
+}
+
+/** Parses JSON text as a project, explaining syntax errors in plain language. */
+export function parseProjectJson(text: string, now?: Date): Project {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ProjectFormatError(`This file is not valid JSON (${detail}).`);
+  }
+  return parseProject(data, now);
+}
+
+/** A file name for a project: the drawing name made filesystem-safe, plus the extension. */
+export function projectFileName(name: string, extension: string = PROJECT_FILE_EXTENSION): string {
+  // Characters Windows forbids in file names; control characters become spaces below.
+  const safe = Array.from(name.normalize('NFKC'), (char) => (char < ' ' ? ' ' : char))
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .slice(0, 80);
+  return `${safe.length > 0 ? safe : 'drawing'}${extension}`;
+}

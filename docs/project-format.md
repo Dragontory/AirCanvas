@@ -1,0 +1,247 @@
+# Projects, storage and export
+
+How AirCanvas keeps drawings: the project file format, how files are validated and migrated,
+how drawings are stored in the browser (autosave and recovery), and how images are exported.
+Code: `src/project/`.
+
+## 1. Goals
+
+- **Never lose work.** The open drawing is saved automatically in the browser, and a reload or a
+  crash reopens it.
+- **Everything needed to rebuild the artwork**, and nothing else: layers, strokes with their
+  timestamps, canvas settings and the view. The undo history and tool preferences are not part of a
+  drawing.
+- **One format** for the database and for files, checked the same way on every read, so a damaged
+  database record is reported like a damaged file and never crashes the editor.
+- **Readable and editable** JSON that can still be diffed and repaired by hand.
+- **Forward-compatible**: versioned, with a migration path, and tolerant of unknown properties.
+
+## 2. File structure (format version 1)
+
+Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
+
+```json
+{
+  "format": "aircanvas/project",
+  "version": 1,
+  "generator": "AirCanvas",
+  "name": "Harbour study",
+  "createdAt": "2026-12-14T09:58:01.112Z",
+  "modifiedAt": "2026-12-14T10:02:47.530Z",
+  "canvas": { "background": "dark", "customBackground": "#24304a", "grid": "dots" },
+  "view": { "scale": 1, "rotation": 0, "tx": 0, "ty": 0 },
+  "activeLayerId": "layer-4f0c…",
+  "layers": [
+    { "id": "layer-base", "name": "Layer 1", "visible": true, "locked": true, "opacity": 0.5 },
+    { "id": "layer-4f0c…", "name": "Waves", "visible": true, "locked": false, "opacity": 1 }
+  ],
+  "strokes": [
+    {
+      "id": "9b1…",
+      "layerId": "layer-base",
+      "brush": "marker",
+      "color": "#f26b5b",
+      "width": 14,
+      "opacity": 0.85,
+      "startedAt": 1765706281112,
+      "points": [252, 376, 0, 0.5, 262.5, 375, 16.6, 0.5]
+    },
+    {
+      "id": "c07…",
+      "layerId": "layer-base",
+      "brush": "pen",
+      "color": "#f5a524",
+      "width": 4,
+      "opacity": 1,
+      "startedAt": 1765706283020,
+      "shape": {
+        "kind": "ellipse",
+        "center": { "x": 810, "y": 230 },
+        "halfWidth": 50,
+        "halfHeight": 50,
+        "rotation": 0
+      },
+      "duration": 412
+    }
+  ]
+}
+```
+
+The header is indented; each layer and each stroke is one line. Pretty-printing everything would put
+every sample number on its own line, multiplying the size and making the file unreadable.
+
+### Fields
+
+| Field           | Type / values                                                                                       | Required | Default               |
+| --------------- | --------------------------------------------------------------------------------------------------- | -------- | --------------------- |
+| `format`        | `"aircanvas/project"`                                                                               | yes      | —                     |
+| `version`       | positive integer; this build reads ≤ 1                                                              | yes      | —                     |
+| `generator`     | string (informational)                                                                              | no       | —                     |
+| `name`          | string; whitespace collapsed, ≤ 80 characters                                                       | no       | `"Untitled drawing"`  |
+| `createdAt`     | ISO 8601 date                                                                                       | no       | time of import        |
+| `modifiedAt`    | ISO 8601 date                                                                                       | no       | `createdAt`           |
+| `canvas`        | `background` ∈ dark, light, transparent, custom; `customBackground` hex; `grid` ∈ dots, lines, none | no       | dark, `#24304a`, dots |
+| `view`          | similarity `{ scale > 0, rotation (rad), tx, ty }`; scale clamped to the zoom range                 | no       | identity              |
+| `activeLayerId` | id of a layer                                                                                       | no       | top layer             |
+| `layers`        | 1–32 layers, bottom first                                                                           | yes      | —                     |
+| `strokes`       | ≤ 200,000 strokes in paint order                                                                    | yes      | —                     |
+
+**Layer**: `id` (non-empty, unique), `name` (string; empty becomes "Layer N"), `visible` and
+`locked` (booleans), `opacity` ∈ [0, 1].
+
+**Stroke**: `id` (non-empty, unique), `layerId` (an existing layer), `brush` ∈ pen, pencil, marker,
+highlighter, eraser, `color` (hex), `width` ∈ (0, 1000], `opacity` ∈ (0, 1], `startedAt` (epoch
+milliseconds), and either:
+
+- `points`: freehand samples as a flat list `[x, y, t, pressure, x, y, t, pressure, …]` — world
+  units, milliseconds since `startedAt`, pressure ∈ [0, 1] — at least one sample; or
+- `shape` + `duration`: a line `{kind, start, end}`, or a rectangle/ellipse
+  `{kind, center, halfWidth, halfHeight, rotation}`, and the milliseconds the drag took.
+
+Strokes of all layers share one list, which is also the order in which they were made; within a
+layer it is the paint order (an eraser only affects strokes before it in its own layer).
+
+## 3. Encoding decisions
+
+- **Flat sample arrays.** `{"x":…,"y":…,"t":…,"pressure":…}` objects repeat four keys per sample;
+  a flat list of numbers is about 2.5× smaller and parses faster.
+- **Rounding.** x and y are rounded to 1/100 world unit (a tenth of a pixel even at the maximum
+  20× zoom), `t` to 0.1 ms, pressure to 0.001, widths to 0.01, opacities to 0.001. Rounding is
+  idempotent, so `serialize(parse(serialize(p)))` equals `serialize(p)` byte for byte (tested).
+- **Shapes are stored exactly.** The sampled outline that hit-testing uses is not saved; it is
+  rebuilt from the descriptor on load, so an edited file cannot make the outline disagree with the
+  shape.
+- **Fixed key order**, so files written by the same version diff cleanly.
+
+## 4. Validation
+
+`parseProject` (`src/project/projectFormat.ts`) checks the whole structure before anything is
+loaded and throws a `ProjectFormatError` that lists every problem with its location, up to 12:
+
+```
+This project file is damaged or was edited incorrectly (2 problems).
+layers[0].opacity: expected a number between 0 and 1
+strokes[0].brush: unsupported brush "spray" (expected pen, pencil, marker, highlighter, eraser)
+```
+
+- A layer rejected for one property still registers its id, so its strokes are not reported a
+  second time as "refers to a layer that does not exist".
+- Clear messages for common mistakes: a file that is not JSON (with the parser's position), JSON
+  that is not a project (its `format` is quoted), a hand-tracking recording opened by mistake
+  ("Open it from Hand tracking → Playback"), and a file from a **newer** version ("saved by a newer
+  version of AirCanvas (format version 2). This version can open format 1 and older").
+- **Limits** keep a hostile or damaged file from exhausting memory: 200 MB per file, 200,000
+  strokes, 10,000,000 samples, 32 layers.
+- **Unknown properties are ignored**, so a file from a newer version that only adds optional data
+  still opens. Optional sections fall back to defaults (table above).
+- The same validation runs when a drawing is read back from IndexedDB.
+
+## 5. Versioning and migrations
+
+`version` is an integer that increases whenever the format changes incompatibly. Reading a file
+runs `migrateProject`, which applies the migrations in `PROJECT_MIGRATIONS` one version at a time
+(`n → n + 1`) until the data is current, then validates the result. Version 1 is the first published
+format, so the table is empty today; the pipeline itself is tested with injected migrations
+(sequence, no-op for current data, missing step). Rules for future changes:
+
+1. Bump `PROJECT_VERSION` and add the migration from the previous version.
+2. Keep every old migration: a v1 file must open in any later version.
+3. Add a fixture of the old version to the tests.
+
+## 6. Storage in the browser
+
+### Layout
+
+IndexedDB database `aircanvas` (schema version 1) with two object stores, written together in one
+transaction per save:
+
+| Store       | Key            | Value                                                                                      |
+| ----------- | -------------- | ------------------------------------------------------------------------------------------ |
+| `summaries` | `id` (keyPath) | name, created/modified times, stroke and layer counts, thumbnail (WebP data URL, ≤ 240 px) |
+| `files`     | project id     | the project file object (section 2)                                                        |
+
+Listing recent drawings reads only `summaries`. The id of the drawing to reopen is kept in
+`localStorage` (`aircanvas.lastProject`). Nothing leaves the browser profile.
+
+### Autosave and recovery
+
+`ProjectManager` (`src/project/projectManager.ts`):
+
+- Every change to the drawing — strokes, layers, name, background, grid — increments a revision
+  counter and schedules a save **1 s after the last change**, or at most **8 s** after the first
+  unsaved change while edits keep coming, so continuous drawing still saves.
+- A save captures the state synchronously and writes it in one transaction; edits made during
+  the write are saved by a follow-up. The status next to the drawing name shows _Saving…_,
+  _Saved_, _Not saved — Retry_ (with the error, e.g. a full disk) or _Not stored_ (no IndexedDB).
+- The page saves immediately when it is hidden (tab switch, minimise) or closed, and the browser
+  asks for confirmation on leaving only while a change is not yet stored.
+- View changes (pan, zoom, rotate) are saved lazily and never count as unsaved work.
+- On start, the last open drawing is restored and a _Restored “name”_ message is shown. A
+  restore never replaces strokes drawn before it finished. A damaged record is reported and an
+  empty drawing is started instead.
+- An untouched new drawing is not stored, so the list never fills with empty entries.
+- New, Open and Import first flush any pending save. Deleting the open drawing starts a new one.
+- Import always creates a new drawing (the file is not linked), frames the artwork in the view,
+  and saves it at once.
+
+### Not saved
+
+- The undo history (it belongs to the editing session; opening a drawing starts a fresh history).
+- Tool settings and colours (preferences, not artwork).
+
+### Limitations
+
+- Browsers may evict site data under storage pressure, and clearing site data deletes drawings.
+  Export a project file to keep a backup.
+- Two tabs editing the same drawing overwrite each other's saves (last write wins).
+- The IndexedDB adapter is verified in headless Chromium, not unit-tested (section 8).
+
+## 7. Export
+
+Export dialog (top bar → Export, `Ctrl+Shift+E`). Hidden layers and fully transparent layers are
+never exported; the grid is a drawing aid and is never exported. Image exports cover the visible
+ink plus a 24-unit margin.
+
+| Format            | Content                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| PNG image         | Layers composited exactly as on screen, over the canvas background; 1×, 2× or 4× world units |
+| Transparent PNG   | The same without the background (alpha preserved); file name ends in `(transparent).png`     |
+| SVG vector        | Resolution-independent paths, one group per layer (also an Inkscape layer)                   |
+| AirCanvas project | The project file of section 2                                                                |
+
+**Raster size limits.** Browsers refuse or silently blank very large canvases, so the scale is
+reduced if the image would exceed 8,192 px on a side or 40 megapixels; the dialog shows the final
+size and says when it was reduced.
+
+**SVG details.**
+
+- Freehand strokes are traced by the same code that draws them on the canvas (midpoint quadratic
+  Béziers), through an SVG path sink; rectangles are exact polygons with mitred corners; ellipses
+  are two elliptical arcs; taps are dots of the brush's cap shape.
+- Each layer group has the layer's opacity and `isolation: isolate`, so blending and erasing stay
+  within the layer as on the canvas.
+- **Erasers become luminance masks.** On the canvas an eraser (`destination-out` with opacity _a_)
+  multiplies the alpha of ink beneath it by (1 − _a_). In SVG the ink drawn so far is wrapped in a
+  group masked by a white rectangle with the eraser painted black at opacity _a_; the mask's
+  luminance there is 1 − _a_, the same factor. Ink drawn after the eraser stays outside the masked
+  group and is not cut. Consecutive erasers share one mask; an eraser with nothing beneath it is
+  dropped.
+- Highlighters use CSS `mix-blend-mode` (`multiply` on light backgrounds, `screen` on dark), which
+  browsers honour and some editors ignore.
+- The pencil's grain is procedural canvas texture and is exported as flat colour.
+
+## 8. Tests
+
+| Area                 | File                                                                 | What is covered                                                                                                           |
+| -------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Format               | `src/project/projectFormat.test.ts`                                  | round trips, idempotent rounding, shapes, 5,000-stroke history, defaults, invalid files, migrations, file names           |
+| Storage and autosave | `src/project/projectManager.test.ts`                                 | debounce and maximum wait, in-flight edits, failures and retry, recovery, damaged records, new/open/delete, import/export |
+| Export               | `src/project/export.test.ts`                                         | bounds, raster limits, background, SVG structure, Béziers, arcs, masks, escaping                                          |
+| Layers in the engine | `src/engine/drawingEngine.layers.test.ts`, `document.layers.test.ts` | commands, undo, locking, hiding, clearing, loading                                                                        |
+| Layer rendering      | `src/render/canvasRenderer.layers.test.ts`                           | cache groups, incremental drawing, opacity without rebuilds, isolation                                                    |
+| UI                   | `src/app/App.projects.test.tsx`                                      | Layers panel, locked-layer notice, autosave status, reload recovery, Drawings dialog, rejected import, Export dialog      |
+
+The `IndexedDbProjectStorage` adapter has no unit test: jsdom has no IndexedDB, and adding the
+`fake-indexeddb` dev dependency was not approved in this session. It is exercised with real
+IndexedDB in headless Chromium (`docs/testing.md`, iteration 7 log), and the manager logic above
+it is fully tested against `MemoryProjectStorage`.

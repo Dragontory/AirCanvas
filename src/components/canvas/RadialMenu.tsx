@@ -2,8 +2,10 @@ import {
   CircleDot,
   CornerUpLeft,
   Frame,
+  Layers,
   Maximize,
   Palette,
+  Plus,
   Redo2,
   RotateCcw,
   Shapes,
@@ -31,6 +33,8 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   undo: Undo2,
   redo: Redo2,
   canvas: Frame,
+  layers: Layers,
+  'layer-add': Plus,
   tools: Shapes,
   'zoom-in': ZoomIn,
   'zoom-out': ZoomOut,
@@ -69,7 +73,7 @@ function ItemFace({ item }: { readonly item: MenuItem }) {
   }
   const Icon = item.icon === undefined ? undefined : ICONS[item.icon];
   return Icon === undefined ? (
-    <span className="text-[11px]">{item.label}</span>
+    <span className="max-w-full truncate px-1 text-[11px]">{item.label}</span>
   ) : (
     <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
   );

@@ -8,7 +8,8 @@ Source: `src/math/`, `src/view/`, `src/engine/`, `src/render/`, `src/input/`.
 
 ## 1. Data model
 
-A drawing is an ordered list of immutable **strokes**. Array order is paint order.
+A drawing is an ordered list of **layers** and an ordered list of immutable **strokes**. Layer
+order is stacking order (index 0 is the bottom); stroke order is paint order within each layer.
 
 ```ts
 interface StrokePoint {
@@ -20,7 +21,7 @@ interface StrokePoint {
 
 interface Stroke {
   id: string; // RFC 4122 v4 UUID
-  layerId: string; // single implicit layer until the layer system arrives
+  layerId: string; // the layer the stroke belongs to
   startedAt: number; // Unix epoch ms
   brush: 'pen' | 'pencil' | 'marker' | 'highlighter' | 'eraser';
   color: string; // '#rrggbb'
@@ -28,6 +29,14 @@ interface Stroke {
   opacity: number; // [0, 1]
   points: StrokePoint[]; // freehand samples, or a shape's sampled outline
   shape?: ShapeDescriptor; // exact geometry for line / rectangle / ellipse strokes
+}
+
+interface Layer {
+  id: string;
+  name: string;
+  visible: boolean; // hidden layers are not drawn, exported, selected or erased
+  locked: boolean; // locked layers cannot be drawn on, erased, selected or deleted
+  opacity: number; // [0, 1], applied to the layer as a whole
 }
 
 type ShapeDescriptor =
@@ -60,6 +69,28 @@ whose `points` hold a sampled outline: 4 corners for a rectangle, 64 samples for
 two endpoints for a line. Rendering uses the exact geometry (true `ellipse()` arcs, mitred
 rectangle corners). Hit testing, bounds and selection use the outline, so every tool that works
 on strokes works on shapes without special cases.
+
+### Layers
+
+Strokes of all layers share one list (which also records the order they were made in), and each
+stroke names its layer. Keeping strokes in one list means every existing stroke operation —
+selection, hit testing, move, delete — works across layers unchanged; a layer is a grouping
+used by the renderer and by the rules below.
+
+- **The active layer** receives new strokes. The engine stamps the layer when a stroke _begins_,
+  and switching layers first commits an open stroke, so a stroke can never straddle two layers.
+- **Locked or hidden layers** refuse new strokes (`beginStroke` returns false; the canvas shows
+  a notice with a one-click Unlock/Show). Their strokes are excluded from selection, the stroke
+  eraser and Select all (`engine.editableStrokes()`), and locking or hiding a layer prunes them
+  from the current selection. Clear canvas removes strokes on unlocked layers only. A locked
+  layer cannot be deleted; the last layer can never be deleted.
+- **Erasers cut only their own layer**, because each layer is rendered in isolation (§8).
+- Visibility and locking are **view state**, not edits: they are saved with the project but not
+  recorded in the undo history. Name, opacity, order, adding and deleting are undoable.
+- At most 32 layers. New layers are inserted directly above the active one and named
+  "Layer N", N being one more than the highest number in use.
+
+See [`project-format.md`](project-format.md) for how layers and strokes are saved.
 
 ## 2. Coordinate systems and the view transform
 
@@ -333,12 +364,22 @@ The `[` and `]` shortcuts scale by ×1.15, changing by at least one unit. Brush 
 Edits are **commands** with exact inverses (`apply` / `revert`), managed by a linear history
 (default limit 500):
 
-| Command                | apply                                         | revert                                                   |
-| ---------------------- | --------------------------------------------- | -------------------------------------------------------- |
-| `AddStrokeCommand`     | insert stroke on top                          | remove it by id                                          |
-| `ClearCanvasCommand`   | remember strokes, remove all                  | restore them in original paint order                     |
-| `DeleteStrokesCommand` | remove strokes, remembering `(stroke, index)` | re-insert in ascending index order: exact original order |
-| `MoveStrokesCommand`   | replace strokes with translated copies        | restore the **original objects**                         |
+| Command                | apply                                                     | revert                                                   |
+| ---------------------- | --------------------------------------------------------- | -------------------------------------------------------- |
+| `AddStrokeCommand`     | insert stroke on top                                      | remove it by id                                          |
+| `ClearCanvasCommand`   | remove the strokes of unlocked layers (same ones on redo) | re-insert them at their original indices                 |
+| `DeleteStrokesCommand` | remove strokes, remembering `(stroke, index)`             | re-insert in ascending index order: exact original order |
+| `MoveStrokesCommand`   | replace strokes with translated copies                    | restore the **original objects**                         |
+| `AddLayerCommand`      | insert a layer at a stacking index                        | remove it                                                |
+| `DeleteLayerCommand`   | remove the layer's strokes, then the layer                | re-insert the layer, then its strokes at their indices   |
+| `EditLayerCommand`     | set name and/or opacity                                   | restore only the properties it changed                   |
+| `MoveLayerCommand`     | move a layer to a stacking index                          | move it back                                             |
+
+- **Merging.** A command may absorb the next one (`Command.merge`). Opacity changes of the same
+  layer less than 1 s apart merge, so dragging the opacity slider through fifty values is undone
+  with one Undo. Merging never happens across an undo (the redo stack must be empty).
+- **Loading** a drawing replaces layers and strokes in one `replace-all` change and resets the
+  history: undoing past a load would mix two drawings.
 
 - **Batch document operations** (`removeStrokes`, `insertStrokes`, `updateStrokes`) emit one change
   event each, so deleting 500 strokes triggers one cache rebuild, not 500.
@@ -376,23 +417,49 @@ rebuilds the cache.
 
 ## 8. Rendering pipeline (`src/render/canvasRenderer.ts`)
 
-Layers, composited bottom to top each frame:
+Planes, composited bottom to top each frame:
 
 ```mermaid
 flowchart TB
-  BG["1 · Background<br/>colour + world-anchored grid"] --> Bake
-  Bake["2 · Bake cache<br/>committed strokes, minus suppressed ones"] --> Transient
-  Transient["3 · Transient edits<br/>moving strokes · erase ghosts"] --> Live
-  Live["4 · Live stroke or shape"] --> Overlays
-  Overlays["5 · Overlays<br/>hover · selection outlines + bounds · marquee"]
+  BG["1 · Background<br/>colour + world-anchored grid"] --> Below
+  Below["2a · Below cache<br/>layers under the active one, each with its opacity"] --> Active
+  Active["2b · Active cache × active layer opacity<br/>+ live stroke or shape"] --> Above
+  Above["2c · Above cache<br/>layers over the active one"] --> Transient
+  Transient["3 · Transient edits<br/>moving strokes · erase ghosts"] --> Overlays
+  Overlays["4 · Overlays<br/>hover · selection outlines + bounds · marquee"]
 ```
+
+### Layer caches
+
+Committed strokes are cached in **three** offscreen bitmaps, whatever the number of layers: the
+visible layers _below_ the active layer, the _active_ layer, and the layers _above_ it. One
+bitmap per layer would cost a full-screen buffer each (32 layers at 4K ≈ 1 GB); three are
+enough because drawing, the only high-frequency edit, touches the active layer alone.
+
+- **Isolation.** Each layer is rendered on its own (on a scratch bitmap) and then drawn into its
+  group with `globalAlpha = opacity` (`compositeLayers` in `src/render/layerCompositing.ts`). An
+  eraser's `destination-out` therefore only removes ink of its own layer, and a translucent
+  layer's overlapping strokes do not show through each other. Highlighter blending also stays
+  within the layer. The same function renders PNG exports.
+- **Invalidation.** A stroke change invalidates only the cache that holds its layer. Layer
+  changes are detected by comparing a signature per cache (visible layer ids and opacities): the
+  active layer's opacity is applied when its cache is drawn, so dragging that slider costs no
+  rebuild at all, while changing a layer below rebuilds only the below cache. Locking changes
+  nothing visible and rebuilds nothing.
+- **Live strokes** are drawn between the active and above caches. On a layer with opacity < 1,
+  and for erasers, the stroke is previewed on a copy of the active cache that is then drawn with
+  the layer's opacity, so the preview matches the committed result exactly.
+- Below and above bitmaps are allocated only when needed (a single-layer drawing never has
+  them).
 
 | Event                         | Work                                          | Complexity              |
 | ----------------------------- | --------------------------------------------- | ----------------------- |
 | New sample while drawing      | schedule a frame (if not already scheduled)   | O(1)                    |
 | Frame while drawing           | background + blit bake + trace live stroke    | O(pixels) + O(live pts) |
-| Stroke committed on top       | rasterise that stroke onto the bake           | O(stroke pts)           |
-| Undo / delete / move / clear  | rebuild bake on the next frame                | O(all pts)              |
+| Stroke committed on top       | rasterise that stroke onto the active cache   | O(stroke pts)           |
+| Undo / delete / move / clear  | rebuild the affected caches on the next frame | O(their pts)            |
+| Active layer opacity change   | redraw the frame                              | O(pixels)               |
+| Other layer change            | rebuild the cache holding that layer          | O(its pts)              |
 | Move preview update           | redraw selected strokes translated            | O(selected pts)         |
 | View change, cheap document   | rebuild bake for the new view                 | O(all pts)              |
 | View change, costly document  | draw the old bake through a transform         | O(pixels)               |
@@ -401,7 +468,8 @@ flowchart TB
 
 ### The cache under view transforms
 
-The bake is rasterised for one particular device transform `M_bake = D · V_bake`. When the view
+The caches are rasterised for one particular device transform `M_bake = D · V_bake` (all three
+share it; a rebuild during a view change rebuilds all of them). When the view
 changes to `V_now`, the old bitmap can still be shown in the right place by drawing it through
 
 ```
@@ -446,9 +514,11 @@ grid colour is chosen from the background's luminance.
 - **On-demand frames.** Input, engine and view changes only mark the canvas dirty.
   `requestAnimationFrame` coalesces any number of changes into at most one frame per display
   refresh, and an idle canvas does no work.
-- **Live eraser preview.** An eraser cannot be previewed by painting on top. The bake (through
-  the current transform) is copied to a lazily allocated scratch canvas, the eraser is applied
-  there, and the result is shown.
+- **Live eraser preview.** An eraser cannot be previewed by painting on top. The active cache
+  (through the current transform) is copied to a lazily allocated scratch canvas, the eraser is
+  applied there, and the result is shown with the layer's opacity.
+- **Transient strokes** (being moved or about to be stroke-erased) are drawn above every layer
+  for the duration of the edit, with their layer's opacity applied per stroke.
 - **Overlays** use a line width of `1.5 / s` world units, so outlines stay 1.5 px on screen at any
   zoom. The selection's bounding box is drawn in device space with a dashed line.
 - **Backing store.** Sized to `css × devicePixelRatio` and capped at 16.7 MP (Safari's canvas
@@ -472,10 +542,13 @@ Unit tests in `src/math/`, `src/view/`, `src/engine/`, `src/render/` and `src/in
   crossing only, enclosing ellipse not selected), shape construction with Shift and Alt, and
   ellipse samples satisfying the ellipse equation.
 - **Engine:** document batch operations and exact order restoration, delete and move
-  commands (including 1,000 undo/redo cycles without drift), selection pruning on undo, and the
-  transient move and stroke-erase lifecycles.
+  commands (including 1,000 undo/redo cycles without drift), selection pruning on undo, the
+  transient move and stroke-erase lifecycles, and layers (add/delete/rename/reorder/opacity with
+  undo, merged slider steps, locked and hidden rules, layer-aware clear, loading).
 - **Renderer:** rebuild policy under view changes with fake timers, transform matrices,
-  suppression during moves, highlighter-blend rebuilds, and overlays.
+  suppression during moves, highlighter-blend rebuilds, overlays, and layer caches (stacking
+  order and alpha of each cache, incremental drawing above other layers, opacity changes without
+  rebuilds, per-cache invalidation, hidden layers, translucent-layer previews, isolation).
 - **Input:** coordinate mapping through the view, wheel interpretation, pan via the hand tool
   and the middle button, shapes, click, Shift-click and marquee selection, move and cancel, and
   the stroke eraser.

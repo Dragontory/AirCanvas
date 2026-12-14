@@ -1,5 +1,4 @@
 import type { DrawingEngine } from '../engine/drawingEngine';
-import { findTopmostStrokeAt } from '../engine/geometry';
 import type { Stroke, StrokeStyle } from '../engine/types';
 import { clamp } from '../math/scalar';
 import { applySimilarity, invertSimilarity } from '../math/similarity';
@@ -274,7 +273,7 @@ export function attachCanvasInput(element: HTMLElement, options: CanvasInputOpti
     }
     setHoverStroke(
       options.getTool() === 'select' && event.pointerType !== 'touch'
-        ? (findTopmostStrokeAt(engine.document.strokes, toWorld(local), hitTolerance())?.id ?? null)
+        ? (engine.strokeAt(toWorld(local), hitTolerance())?.id ?? null)
         : null,
     );
   };

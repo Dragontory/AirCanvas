@@ -71,5 +71,30 @@ export interface Stroke extends StrokeStyle {
   readonly shape?: ShapeDescriptor;
 }
 
-/** Identifier of the single implicit layer used until the layer system arrives. */
+/**
+ * A layer: a named group of strokes composited as a unit. Strokes refer to their layer by id;
+ * the document's layer list gives the stacking order (index 0 is the bottom).
+ *
+ * An eraser stroke cuts only its own layer, because each layer is rendered on its own before it
+ * is composited with the layer's opacity.
+ */
+export interface Layer {
+  readonly id: string;
+  readonly name: string;
+  readonly visible: boolean;
+  /** Locked layers cannot be drawn on, erased, selected or deleted. */
+  readonly locked: boolean;
+  /** Opacity in [0, 1], applied to the layer as a whole after its strokes are composited. */
+  readonly opacity: number;
+}
+
+/** Identifier of the layer every new document starts with. */
 export const DEFAULT_LAYER_ID = 'layer-base';
+export const MAX_LAYERS = 32;
+export const MAX_LAYER_NAME_LENGTH = 60;
+
+export function createLayer(id: string, name: string): Layer {
+  return { id, name, visible: true, locked: false, opacity: 1 };
+}
+
+export const DEFAULT_LAYER: Layer = createLayer(DEFAULT_LAYER_ID, 'Layer 1');

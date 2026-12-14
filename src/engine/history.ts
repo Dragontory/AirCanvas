@@ -10,6 +10,12 @@ export interface Command {
   readonly label: string;
   apply(document: DrawingDocument): void;
   revert(document: DrawingDocument): void;
+  /**
+   * Absorbs `next`, which has just been applied after this command, so both undo as one step
+   * (for example a layer-opacity slider dragged through many values). Returns false to keep
+   * them separate. After merging, `revert` must undo both and `apply` must redo both.
+   */
+  merge?(next: Command): boolean;
 }
 
 export const DEFAULT_HISTORY_LIMIT = 500;
@@ -58,6 +64,11 @@ export class CommandHistory {
 
   execute(command: Command): void {
     command.apply(this.document);
+    const top = this.undoStack.at(-1);
+    if (this.redoStack.length === 0 && top?.merge?.(command) === true) {
+      this.notify();
+      return;
+    }
     this.undoStack.push(command);
     if (this.undoStack.length > this.limit) {
       // The oldest edit becomes permanent; its effect remains in the document.

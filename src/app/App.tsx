@@ -2,36 +2,45 @@ import { useCallback, useEffect, useState } from 'react';
 import { CanvasViewport } from '../components/canvas/CanvasViewport';
 import { GestureGuide } from '../components/canvas/GestureGuide';
 import { ClearCanvasDialog } from '../components/dialogs/ClearCanvasDialog';
+import { ExportDialog } from '../components/dialogs/ExportDialog';
+import { ProjectsDialog } from '../components/dialogs/ProjectsDialog';
 import { ShortcutsDialog } from '../components/dialogs/ShortcutsDialog';
 import { SidePanel } from '../components/layout/SidePanel';
 import { StatusBar } from '../components/layout/StatusBar';
 import { ToolRail } from '../components/layout/ToolRail';
 import { TopBar } from '../components/layout/TopBar';
+import { ProjectToast } from '../components/project/ProjectToast';
 import { CameraPreview } from '../components/tracking/CameraPreview';
 import { DrawingEngine } from '../engine/drawingEngine';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import { useUnsavedWorkWarning } from '../hooks/useUnsavedWorkWarning';
+import { useProjectPersistence } from '../hooks/useProjectPersistence';
+import { ProjectManager } from '../project/projectManager';
+import { createBrowserProjectStorage, type ProjectStorage } from '../project/projectStorage';
 import { useEditorStore } from '../state/editorStore';
 import { isStyledTool } from '../state/tools';
 import { createBrowserTrackingSession } from '../tracking/browserSession';
 import type { HandTrackingSession } from '../tracking/handTrackingSession';
-import { EngineContext, useEngine, useEngineSnapshot } from './engineContext';
+import { EngineContext, useEngine } from './engineContext';
+import { ProjectContext, useProjectManager } from './projectContext';
 import { TrackingContext, useTrackingSession } from './trackingContext';
 
 function Workspace() {
   const engine = useEngine();
   const tracking = useTrackingSession();
+  const project = useProjectManager();
   const fullscreen = useFullscreen();
   const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const openDialog = useEditorStore((state) => state.openDialog);
-  const { strokeCount } = useEngineSnapshot();
 
   const toggleCamera = useCallback(() => {
     tracking.toggleCamera();
   }, [tracking]);
-  useKeyboardShortcuts({ engine, toggleFullscreen: fullscreen.toggle, toggleCamera });
-  useUnsavedWorkWarning(strokeCount > 0);
+  const save = useCallback(() => {
+    void project.save({ forceThumbnail: true });
+  }, [project]);
+  useKeyboardShortcuts({ engine, toggleFullscreen: fullscreen.toggle, toggleCamera, save });
+  useProjectPersistence(project);
 
   // Picking a drawing tool ends the selection; the hand tool keeps it, so you can pan to inspect.
   useEffect(
@@ -59,6 +68,9 @@ function Workspace() {
       <StatusBar />
       {openDialog === 'clear-canvas' && <ClearCanvasDialog />}
       {openDialog === 'shortcuts' && <ShortcutsDialog />}
+      {openDialog === 'projects' && <ProjectsDialog />}
+      {openDialog === 'export' && <ExportDialog />}
+      <ProjectToast />
     </div>
   );
 }
@@ -66,11 +78,20 @@ function Workspace() {
 interface AppProps {
   /** Injected in tests; the browser session (real camera and worker) is used otherwise. */
   readonly tracking?: HandTrackingSession;
+  /** Injected in tests; IndexedDB is used otherwise (`null`: no persistence). */
+  readonly storage?: ProjectStorage | null;
 }
 
-export function App({ tracking }: AppProps = {}) {
+export function App({ tracking, storage }: AppProps = {}) {
   const [engine] = useState(() => new DrawingEngine());
   const [session] = useState(() => tracking ?? createBrowserTrackingSession());
+  const [project] = useState(
+    () =>
+      new ProjectManager({
+        engine,
+        storage: storage === undefined ? createBrowserProjectStorage() : storage,
+      }),
+  );
   // Turn the camera and worker off when the app unmounts (and between StrictMode double mounts).
   useEffect(
     () => () => {
@@ -80,9 +101,11 @@ export function App({ tracking }: AppProps = {}) {
   );
   return (
     <EngineContext value={engine}>
-      <TrackingContext value={session}>
-        <Workspace />
-      </TrackingContext>
+      <ProjectContext value={project}>
+        <TrackingContext value={session}>
+          <Workspace />
+        </TrackingContext>
+      </ProjectContext>
     </EngineContext>
   );
 }

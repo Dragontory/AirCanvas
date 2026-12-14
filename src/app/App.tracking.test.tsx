@@ -259,6 +259,8 @@ describe('hand tracking UI', () => {
     const properties = screen.getByRole('tab', { name: 'Properties' });
     properties.focus();
     await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Layers' })).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowRight}');
     const tracking = screen.getByRole('tab', { name: 'Hand tracking' });
     expect(tracking).toHaveAttribute('aria-selected', 'true');
     expect(tracking).toHaveFocus();

@@ -1,11 +1,13 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 import { useEditorStore, type SidePanelTab } from '../../state/editorStore';
 import { cx } from '../../utils/cx';
+import { LayersPanel } from '../layers/LayersPanel';
 import { TrackingPanel } from '../tracking/TrackingPanel';
 import { PropertiesPanel } from './PropertiesPanel';
 
 const TABS: readonly { readonly id: SidePanelTab; readonly label: string }[] = [
   { id: 'properties', label: 'Properties' },
+  { id: 'layers', label: 'Layers' },
   { id: 'tracking', label: 'Hand tracking' },
 ];
 
@@ -83,7 +85,13 @@ export function SidePanel() {
         aria-labelledby={`${baseId}-${tab}-tab`}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {tab === 'properties' ? <PropertiesPanel /> : <TrackingPanel />}
+        {tab === 'properties' ? (
+          <PropertiesPanel />
+        ) : tab === 'layers' ? (
+          <LayersPanel />
+        ) : (
+          <TrackingPanel />
+        )}
       </div>
     </aside>
   );

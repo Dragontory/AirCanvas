@@ -16,14 +16,15 @@ npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --che
 | -------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pure logic     | Vitest                                                | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                                                                           |
 | Property-style | Vitest + seeded PRNG (`mulberry32`)                   | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                                                                               |
-| Engine         | Vitest                                                | Document batch ops, commands, selection, transient move/erase, snapshot semantics                                                                                                                                                                        |
-| Rendering      | Vitest + recording canvas stub + fake timers          | Draw-call sequences, transform matrices, adaptive rebake policy, overlays, HiDPI sizing                                                                                                                                                                  |
+| Engine         | Vitest                                                | Document batch ops, commands, layers, selection, transient move/erase, snapshot semantics                                                                                                                                                                |
+| Rendering      | Vitest + recording canvas stub + fake timers          | Draw-call sequences, transform matrices, adaptive rebake policy, layer caches, overlays, HiDPI sizing                                                                                                                                                    |
 | Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`          | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape, the shared input lock                                                                                                                                                  |
 | Gestures       | Vitest + real fixtures + scripted synthetic sequences | Classifier priorities and invariance, state-machine timing and loss handling, two-hand coordination, region and two-point transform maths, radial-menu targeting; sequences played through the real session and hand input controller onto a real engine |
 | Hand model     | Vitest + synthetic hands + **real MediaPipe output**  | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                                                                                |
 | Signal         | Vitest + seeded synthetic signals                     | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness                                                     |
 | Tracking       | Vitest + fake camera, fake worker, manual clock       | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                                                                                   |
-| UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, camera preview, tracking panel, recording                                                                                                                       |
+| Projects       | Vitest + `MemoryProjectStorage` + fake timers         | Format round trips and validation, migrations, autosave timing, recovery, storage failures, PNG/SVG export                                                                                                                                               |
+| UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, layers, drawings, export, camera preview, tracking panel, recording                                                                                             |
 | Static         | `tsc` (strict), ESLint (type-aware), Prettier         | Types, hooks rules, consistent style                                                                                                                                                                                                                     |
 
 Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared helpers live in
@@ -105,6 +106,21 @@ tests the same cases and any failure reproduces exactly.
   appearing mid-stroke (no role switch); both palms open (never the menu); a waving open palm
   (no menu); the pinch that chose a menu item still held when the menu closes; the hand leaving
   with the menu open; an empty canvas on a clear request.
+- Layers: deleting the last or a locked layer (refused), deleting a layer with strokes and undoing
+  it (strokes back at their original indices), clearing with a locked layer, drawing on a locked
+  or hidden layer, locking or hiding a layer with selected strokes or with a stroke in progress,
+  switching layers mid-stroke, undo removing the active layer, 32-layer limit, opacity-slider
+  steps merged but never across an undo.
+- Projects: files that are not JSON, not objects, another format, a hand-tracking recording, a
+  newer version, a missing migration step; duplicate ids, strokes on missing layers, empty or
+  over-long sample arrays, out-of-range values, unknown brushes, invalid shapes; a broken layer
+  not cascading into its strokes; over-limit stroke counts; 5,000-stroke histories; unknown
+  properties (ignored); names with characters Windows forbids in file names.
+- Storage: a save failing (quota) and succeeding on retry, edits arriving while a save is in
+  flight, a damaged stored record, no IndexedDB at all, a restore finishing after the user has
+  started drawing, deleting the open drawing, an untouched new drawing (never stored).
+- Export: nothing visible (images refused), hidden layers, exports larger than the browser canvas
+  limits (scale reduced), XML special characters in names.
 
 ## Automated tests vs. real-browser verification
 
@@ -119,6 +135,8 @@ This table records what was checked and how.
 | 3         | Headless Chromium (Playwright 1.66), **fake camera** from still photos, WSL2 | See the iteration 3 log below. **No physical webcam was used.**                                                                                                                               |
 | 4         | Headless Chromium (Playwright 1.66), synthetic recording + fake camera, WSL2 | See the iteration 4 log below. **No physical webcam was used.**                                                                                                                               |
 | 5         | Headless Chromium (Playwright 1.66), synthetic gesture recording, WSL2       | See the iteration 5 log below. **No physical webcam was used.**                                                                                                                               |
+| 6         | Headless Chromium (Playwright 1.66), synthetic two-hand recording, WSL2      | See the iteration 6 log below. **No physical webcam was used.**                                                                                                                               |
+| 7         | Headless Chromium (Playwright 1.66), mouse input, real IndexedDB, WSL2       | See the iteration 7 log below. Hand input not involved.                                                                                                                                       |
 
 ### Iteration 2 log (pixels read back with `getImageData`)
 
@@ -421,6 +439,77 @@ view):
 8. Switch **Drawing hand** to Left and repeat step 2 with the left hand.
 9. During a two-hand transform, briefly hide one hand. The canvas should freeze, then continue
    without jumping when the hand returns.
+
+### Iteration 7 log
+
+**A. Automated tests (jsdom).** 703 tests pass (105 more than iteration 6):
+
+| File                                       | Tests | Covers                                                                                                                                                      |
+| ------------------------------------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/project/projectFormat.test.ts`        |    22 | round trips (byte-identical re-serialisation, shapes, 5,000 strokes / 200,000 samples), defaults, every invalid-file case above, migrations, file names     |
+| `src/project/projectManager.test.ts`       |    18 | debounce (1 s) and maximum wait (8 s), in-flight edits, failure and retry, recovery, damaged records, new/open/delete, import, export, unsaved-changes flag |
+| `src/project/export.test.ts`               |    16 | bounds and margins, raster size limits, background vs transparent, SVG structure, Béziers, arcs, eraser masks, blend modes, escaping                        |
+| `src/engine/drawingEngine.layers.test.ts`  |    20 | layer commands with undo/redo, merging, active layer rules, locked and hidden layers, clear, selection pruning, loading                                     |
+| `src/engine/document.layers.test.ts`       |     5 | document layer operations and their validation                                                                                                              |
+| `src/render/canvasRenderer.layers.test.ts` |     8 | cache groups and their alpha, incremental drawing, opacity without rebuilds, per-cache invalidation, isolation                                              |
+| `src/app/App.projects.test.tsx`            |    12 | Layers panel, locked-layer notice, save status, recovery after a remount, Drawings dialog, rejected import, Export dialog                                   |
+| `src/app/handMenu.test.ts` (+2)            |     6 | Layers submenu; Clear disabled when every stroke is on a locked layer                                                                                       |
+| `src/utils/relativeTime.test.ts`           |     2 | "edited … ago" labels                                                                                                                                       |
+
+The `IndexedDbProjectStorage` adapter is **not unit-tested**: jsdom has no IndexedDB and adding
+the `fake-indexeddb` dev dependency was not approved in this session. Part B exercises it with
+real IndexedDB.
+
+**B. Real application in headless Chromium (1440×860, `npm run dev`, mouse input).** A
+Playwright script drew a scene, used every Layers control, reloaded the page and downloaded every
+export. Canvas pixels were read back with `getImageData`; downloaded files were decoded.
+
+1. **Per-layer erasing.** A coral marker band on Layer 1, blue pen strokes on a new layer
+   "Waves" crossing it. Over the band, a blue stroke pixel read 78,168,245. After a pixel-eraser
+   stroke on Waves along that blue line, the same pixel read 209,94,81: the blue was removed and
+   the coral band beneath, on Layer 1, was intact.
+2. **Opacity.** Layer 1 at 50%: the band pixel read 116,59,54, the coral blended halfway with
+   the background.
+3. **Lock.** With Layer 1 locked and active, the canvas notice appeared and a drag drew nothing
+   (7 strokes before and after).
+4. **Autosave and recovery.** The top bar showed "Saved". After a page reload: name "Harbour
+   study", 7 strokes, layers "Waves, 5 strokes" and "Layer 1, 2 strokes, locked", the band pixel
+   115,58,53 (50% opacity kept), and the "Restored" message.
+5. **PNG 2×:** 1394×864, valid PNG signature, colour type 6 (RGBA), corner pixel 22,23,27 (the
+   dark background). **Transparent PNG 1×:** 697×432, corner alpha 0, saved as
+   `Harbour study (transparent).png`.
+6. **SVG** (4,185 bytes): one eraser mask, layer groups "Layer 1" and "Waves", `opacity="0.5"` on
+   Layer 1, the circle as two arcs; loaded as an image in the browser it rendered at 697×432.
+7. **Project JSON:** `aircanvas/project` version 1 with 2 layers and 7 strokes. New drawing → 0
+   strokes; importing the downloaded file → 7 strokes with the same layers.
+8. **Invalid import** (bad layer opacity, unknown brush): the alert listed exactly those 2
+   problems.
+9. **Drawings dialog:** two entries (the original and the imported copy) with thumbnails. In
+   IndexedDB: object stores `files` and `summaries`, 2 summaries with WebP thumbnails.
+10. Console: no errors; one Chrome warning about repeated `getImageData` readbacks, caused by
+    the verification script's own pixel reads. No request left the origin.
+
+Defects found and fixed during this run:
+
+- Opaque and transparent PNG exports had the same file name, so the second download replaced
+  the first. Transparent exports now end in `(transparent).png`.
+- A layer rejected for one bad property also produced "refers to a layer that does not exist"
+  for each of its strokes. Rejected layers now still register their ids.
+- In the screenshots, the lock icon of a locked layer was hard to tell from an unlocked one; it
+  is now drawn in the accent colour.
+
+The README screenshot (`docs/images/workspace-iteration-7.png`) is from this run: mouse input in
+headless Chromium.
+
+**C. Not verified.**
+
+- Opening exported SVGs in other editors (Inkscape, Illustrator, Figma); only Chromium rendered
+  them.
+- Storage eviction, a full disk and very large drawings in a real browser (the quota path is
+  unit-tested with an injected error).
+- Windows browsers: this run used Chromium on WSL2; CI runs the unit tests on Windows.
+- Choosing a layer from the gesture menu with a physical webcam (unit-tested; the menu itself
+  was verified with synthetic playback in iteration 6).
 
 ## Continuous integration
 

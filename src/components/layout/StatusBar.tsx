@@ -4,7 +4,6 @@ import { useEngine, useEngineSnapshot } from '../../app/engineContext';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
 import { useSampled, useTrackingSession, useTrackingState } from '../../app/trackingContext';
-import { contentBounds } from '../../engine/geometry';
 import { GESTURE_LABELS, INTERACTION_STATE_LABELS } from '../../gestures/gestures';
 import type { Vec2 } from '../../math/vec2';
 import { useEditorStore } from '../../state/editorStore';
@@ -236,7 +235,7 @@ function ViewControls() {
         shortcut={shortcutLabel('fit-view', apple)}
         tooltipSide="top-end"
         onClick={() => {
-          view.fitTo(contentBounds(engine.document.strokes));
+          view.fitTo(engine.visibleBounds());
         }}
       />
     </div>

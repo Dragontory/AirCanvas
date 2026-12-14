@@ -1,7 +1,7 @@
 import type { DocumentChange } from '../engine/document';
 import type { ActiveStroke, DrawingEngine } from '../engine/drawingEngine';
 import { strokesBounds } from '../engine/geometry';
-import type { Stroke } from '../engine/types';
+import type { Layer, Stroke } from '../engine/types';
 import {
   affineEquals,
   applyAffine,
@@ -24,15 +24,18 @@ import {
   type RenderableStroke,
   type StrokeRenderOptions,
 } from './drawStroke';
+import {
+  clearSurface,
+  compositeLayers,
+  createSurface,
+  paintStrokes,
+  strokesByLayer,
+  type CanvasSurface,
+} from './layerCompositing';
 import type { ElementSize } from './observeCanvasSize';
 
 /** Accent colour for selection overlays; mirrors the `--color-accent` design token. */
 export const OVERLAY_ACCENT = '#8a8ff7';
-
-interface CanvasSurface {
-  readonly canvas: HTMLCanvasElement;
-  readonly context: CanvasRenderingContext2D;
-}
 
 /** Read access to the current view (world → screen) and change notifications. */
 export interface ViewSource {
@@ -63,26 +66,45 @@ export interface CanvasRendererOptions {
 
 /** Counters that make the renderer's caching behaviour observable (tests, performance panel). */
 export interface RenderStats {
-  /** Times the committed-stroke cache was rebuilt from the full document. */
+  /** Rebuild passes: times one or more layer caches were re-rendered from the document. */
   readonly fullRebakes: number;
-  /** Strokes rasterised individually into the cache as they were committed. */
+  /** Layer caches (below / active / above) re-rendered across all passes. */
+  readonly groupRebakes: number;
+  /** Strokes rasterised individually into the active layer's cache as they were committed. */
   readonly incrementalBakes: number;
   /** Frames composited to the visible canvas. */
   readonly framesRendered: number;
-  /** Frames that reused a cache rendered for a different view (transformed bitmap). */
+  /** Frames that reused caches rendered for a different view (transformed bitmaps). */
   readonly transformedFrames: number;
-  /** Duration of the most recent full rebuild, in milliseconds. */
+  /** Estimated cost of rebuilding every cache: the sum of each cache's last rebuild time. */
   readonly lastRebakeMs: number;
 }
 
-function createSurface(
-  canvas: HTMLCanvasElement = document.createElement('canvas'),
-): CanvasSurface {
-  const context = canvas.getContext('2d');
-  if (context === null) {
-    throw new Error('The Canvas 2D API is unavailable in this browser.');
-  }
-  return { canvas, context };
+/** The three layer caches: everything below the active layer, the active layer, everything above. */
+type GroupName = 'below' | 'active' | 'above';
+const GROUPS: readonly GroupName[] = ['below', 'active', 'above'];
+
+interface LayerGroup {
+  surface: CanvasSurface | null;
+  valid: boolean;
+  /** Signature of the layers the cache was rendered from; a different signature invalidates it. */
+  key: string;
+  /** Whether the cache holds anything to composite. */
+  drawable: boolean;
+  costMs: number;
+}
+
+interface LayerLayout {
+  readonly below: readonly Layer[];
+  readonly active: Layer;
+  readonly above: readonly Layer[];
+}
+
+function layoutKey(layers: readonly Layer[]): string {
+  return layers
+    .filter((layer) => layer.visible)
+    .map((layer) => `${layer.id}:${layer.opacity}`)
+    .join('|');
 }
 
 function toRenderable(active: ActiveStroke): RenderableStroke {
@@ -92,28 +114,36 @@ function toRenderable(active: ActiveStroke): RenderableStroke {
 /**
  * Renders the drawing engine's state to a visible canvas.
  *
- * Layers, bottom to top, composited each frame:
+ * Planes, bottom to top, composited each frame:
  *
  * 1. **Background** — colour and a world-anchored grid.
- * 2. **Bake** — an offscreen cache of every committed stroke, rasterised for a particular view.
- *    A newly committed stroke is added to it once (O(stroke)); structural edits (undo, delete,
- *    move) rebuild it (O(document)).
- * 3. **Transient edits** — strokes being dragged or marked by the stroke eraser. They are excluded
- *    from the bake and drawn live, so dragging costs O(selection) per frame, not O(document).
- * 4. **Live stroke** — the stroke being drawn, re-traced each frame.
+ * 2. **Layer caches** — offscreen bitmaps of the committed strokes, rasterised for a particular
+ *    view, in three groups: the layers *below* the active layer (each composited with its
+ *    opacity), the *active* layer on its own (its opacity is applied when it is drawn), and the
+ *    layers *above* it. Three caches serve any number of layers, so memory stays bounded at 32
+ *    layers, while drawing — which only ever touches the active layer — stays incremental: a
+ *    newly committed stroke is added to the active cache once (O(stroke)). Structural edits
+ *    (undo, delete, move) rebuild only the caches whose layers they touched.
+ * 3. **Live stroke** — the stroke being drawn, re-traced each frame between the active layer and
+ *    the layers above it.
+ * 4. **Transient edits** — strokes being dragged or marked by the stroke eraser. They are excluded
+ *    from the caches and drawn live, so dragging costs O(selection) per frame, not O(document).
  * 5. **Overlays** — hover and selection outlines, selection bounds, marquee.
  *
+ * Each layer is rendered in isolation before it is composited, so an eraser cuts only its own
+ * layer and a layer's opacity applies to the layer as a whole.
+ *
  * View changes (zoom, pan, rotate) use an adaptive policy based on the measured cost of the last
- * rebuild: cheap documents are re-rasterised every frame; expensive ones reuse the bake drawn
- * through the transform `D·V_now·(D·V_bake)⁻¹` (a single GPU-accelerated `drawImage`) and are
- * re-rasterised once the view has been still for `settleDelayMs`.
+ * rebuild: cheap documents are re-rasterised every frame; expensive ones reuse the caches drawn
+ * through the transform `D·V_now·(D·V_bake)⁻¹` (a single GPU-accelerated `drawImage` each) and
+ * are re-rasterised once the view has been still for `settleDelayMs`.
  *
  * Frames are scheduled on demand with `requestAnimationFrame`, so rendering is capped at the
  * display refresh rate no matter how fast input arrives, and an idle canvas costs nothing.
  */
 export class CanvasRenderer {
   private readonly display: CanvasSurface;
-  private readonly bake: CanvasSurface;
+  private readonly groups: Record<GroupName, LayerGroup>;
   private scratch: CanvasSurface | null = null;
   private readonly engine: DrawingEngine;
   private readonly view: ViewSource;
@@ -125,9 +155,11 @@ export class CanvasRenderer {
   private cssHeight = 0;
   private scaleX = 1;
   private scaleY = 1;
-  private bakeValid = false;
   private bakeMatrix: Affine = IDENTITY_AFFINE;
   private bakedSuppression = -1;
+  /** Which cache each layer was rendered into at the last rebuild. */
+  private bakedGroupOf = new Map<string, GroupName>();
+  private bakedActiveLayerId: string | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private frameHandle: number | null = null;
   private disposed = false;
@@ -139,6 +171,7 @@ export class CanvasRenderer {
 
   private stats: RenderStats = {
     fullRebakes: 0,
+    groupRebakes: 0,
     incrementalBakes: 0,
     framesRendered: 0,
     transformedFrames: 0,
@@ -158,7 +191,14 @@ export class CanvasRenderer {
     this.rebakeBudgetMs = options.rebakeBudgetMs ?? 6;
     this.settleDelayMs = options.settleDelayMs ?? 140;
     this.display = createSurface(canvas);
-    this.bake = createSurface();
+    const group = (): LayerGroup => ({
+      surface: null,
+      valid: false,
+      key: '',
+      drawable: false,
+      costMs: 0,
+    });
+    this.groups = { below: group(), active: group(), above: group() };
     this.unsubscribers = [
       engine.document.subscribe(this.handleDocumentChange),
       engine.onLiveChange(this.requestRender),
@@ -173,18 +213,16 @@ export class CanvasRenderer {
   /** Matches the backing stores to the element size; renders synchronously to avoid a blank frame. */
   resize(size: ElementSize): void {
     const backing = resolveBackingStore(size.cssWidth, size.cssHeight, size.devicePixelRatio);
-    for (const surface of [this.display, this.bake, this.scratch]) {
-      if (surface !== null) {
-        surface.canvas.width = backing.width;
-        surface.canvas.height = backing.height;
-      }
+    for (const surface of this.surfaces()) {
+      surface.canvas.width = backing.width;
+      surface.canvas.height = backing.height;
     }
     this.cssWidth = size.cssWidth;
     this.cssHeight = size.cssHeight;
     // Separate x/y scales absorb the sub-pixel rounding of the backing-store dimensions.
     this.scaleX = size.cssWidth > 0 ? backing.width / size.cssWidth : backing.pixelRatio;
     this.scaleY = size.cssHeight > 0 ? backing.height / size.cssHeight : backing.pixelRatio;
-    this.bakeValid = false;
+    this.invalidateAll();
     this.renderNow();
   }
 
@@ -195,7 +233,7 @@ export class CanvasRenderer {
     const blend = highlighterBlendFor(background);
     if (blend !== this.renderOptions.highlighterBlend) {
       this.renderOptions = { highlighterBlend: blend };
-      this.bakeValid = false;
+      this.invalidateAll();
     }
     this.background = background;
     this.requestRender();
@@ -227,7 +265,8 @@ export class CanvasRenderer {
       return;
     }
     const device = this.deviceMatrix();
-    this.ensureBake(device);
+    const layout = this.layout();
+    this.ensureBake(device, layout);
 
     const { context, canvas } = this.display;
     context.setTransform(1, 0, 0, 1, 0, 0);
@@ -245,27 +284,32 @@ export class CanvasRenderer {
     const transformed = !affineEquals(bakeToDisplay, IDENTITY_AFFINE);
     const live = this.engine.activeStroke;
 
-    if (live !== null && live.style.brush === 'eraser') {
-      // An eraser must cut through cached ink, so preview it on a copy of the cache.
-      const scratch = this.ensureScratch();
-      scratch.context.setTransform(1, 0, 0, 1, 0, 0);
-      scratch.context.clearRect(0, 0, scratch.canvas.width, scratch.canvas.height);
-      setContextTransform(scratch.context, bakeToDisplay);
-      scratch.context.drawImage(this.bake.canvas, 0, 0);
-      setContextTransform(scratch.context, device);
-      drawStroke(scratch.context, toRenderable(live), this.renderOptions);
-      context.setTransform(1, 0, 0, 1, 0, 0);
-      context.drawImage(scratch.canvas, 0, 0);
-    } else {
-      setContextTransform(context, bakeToDisplay);
-      context.drawImage(this.bake.canvas, 0, 0);
+    this.drawGroup(this.groups.below, bakeToDisplay);
+    const active = this.groups.active;
+    if (active.drawable && active.surface !== null) {
+      const opacity = layout.active.opacity;
+      if (live !== null && (live.style.brush === 'eraser' || opacity < 1)) {
+        // An eraser must cut through cached ink, and a stroke on a translucent layer must look
+        // the way it will once committed (layer opacity applied to the layer as a whole), so
+        // preview both on a copy of the active layer's cache.
+        const scratch = this.ensureScratch();
+        clearSurface(scratch);
+        setContextTransform(scratch.context, bakeToDisplay);
+        scratch.context.drawImage(active.surface.canvas, 0, 0);
+        setContextTransform(scratch.context, device);
+        drawStroke(scratch.context, toRenderable(live), this.renderOptions);
+        this.drawSurface(scratch, IDENTITY_AFFINE, opacity);
+      } else {
+        this.drawSurface(active.surface, bakeToDisplay, opacity);
+        if (live !== null) {
+          setContextTransform(context, device);
+          drawStroke(context, toRenderable(live), this.renderOptions);
+        }
+      }
     }
+    this.drawGroup(this.groups.above, bakeToDisplay);
 
     this.drawTransientEdit(context, device);
-    if (live !== null && live.style.brush !== 'eraser') {
-      setContextTransform(context, device);
-      drawStroke(context, toRenderable(live), this.renderOptions);
-    }
     this.drawOverlays(context, device);
 
     this.stats = {
@@ -289,8 +333,8 @@ export class CanvasRenderer {
       unsubscribe();
     }
     // Release backing-store memory eagerly instead of waiting for garbage collection.
-    for (const surface of [this.bake, this.scratch]) {
-      if (surface !== null) {
+    for (const surface of this.surfaces()) {
+      if (surface !== this.display) {
         surface.canvas.width = 0;
         surface.canvas.height = 0;
       }
@@ -303,20 +347,66 @@ export class CanvasRenderer {
   };
 
   private readonly handleDocumentChange = (change: DocumentChange): void => {
-    const appendedOnTop =
-      change.kind === 'insert' &&
-      change.index === this.engine.document.strokeCount - 1 &&
-      !this.engine.isSuppressed(change.stroke.id);
-    if (this.bakeValid && appendedOnTop) {
-      setContextTransform(this.bake.context, this.bakeMatrix);
-      drawStroke(this.bake.context, change.stroke, this.renderOptions);
-      this.stats = { ...this.stats, incrementalBakes: this.stats.incrementalBakes + 1 };
-    } else {
-      // Removal, update or reordering: pixels cannot be "un-painted", so rebuild on the next frame.
-      this.bakeValid = false;
+    switch (change.kind) {
+      case 'insert': {
+        const { stroke, index } = change;
+        const active = this.groups.active;
+        if (
+          index === this.engine.document.strokeCount - 1 &&
+          stroke.layerId === this.bakedActiveLayerId &&
+          active.valid &&
+          active.surface !== null &&
+          !this.engine.isSuppressed(stroke.id)
+        ) {
+          // Appended on top of the active layer: paint it into the cache once.
+          setContextTransform(active.surface.context, this.bakeMatrix);
+          drawStroke(active.surface.context, stroke, this.renderOptions);
+          this.stats = { ...this.stats, incrementalBakes: this.stats.incrementalBakes + 1 };
+        } else {
+          this.invalidateLayer(stroke.layerId);
+        }
+        break;
+      }
+      case 'remove':
+        this.invalidateLayer(change.stroke.layerId);
+        break;
+      case 'insert-many':
+      case 'remove-many':
+        for (const entry of change.entries) {
+          this.invalidateLayer(entry.stroke.layerId);
+        }
+        break;
+      case 'update':
+        // Pixels cannot be "un-painted", so changed strokes rebuild their cache on the next frame.
+        for (const stroke of change.strokes) {
+          this.invalidateLayer(stroke.layerId);
+        }
+        break;
+      case 'replace-all':
+        this.invalidateAll();
+        break;
+      case 'layers':
+        // Layer order, visibility and opacity are compared by `ensureBake` (see `layoutKey`):
+        // changing the active layer's opacity, for example, needs no rebuild at all.
+        break;
     }
     this.requestRender();
   };
+
+  private invalidateLayer(layerId: string): void {
+    const group = this.bakedGroupOf.get(layerId);
+    if (group === undefined) {
+      this.invalidateAll();
+    } else {
+      this.groups[group].valid = false;
+    }
+  }
+
+  private invalidateAll(): void {
+    for (const name of GROUPS) {
+      this.groups[name].valid = false;
+    }
+  }
 
   /** World → device-pixel transform: D · V, where D is the backing-store scale. */
   private deviceMatrix(): Affine {
@@ -326,40 +416,110 @@ export class CanvasRenderer {
     );
   }
 
-  private ensureBake(device: Affine): void {
-    if (!this.bakeValid || this.engine.suppressionVersion !== this.bakedSuppression) {
-      this.rebake(device);
+  private layout(): LayerLayout {
+    const layers = this.engine.layers;
+    const active = this.engine.activeLayer;
+    const index = layers.indexOf(active);
+    return { below: layers.slice(0, index), active, above: layers.slice(index + 1) };
+  }
+
+  private groupKeys(layout: LayerLayout): Record<GroupName, string> {
+    return {
+      below: layoutKey(layout.below),
+      active: `${layout.active.id}:${layout.active.visible}`,
+      above: layoutKey(layout.above),
+    };
+  }
+
+  private ensureBake(device: Affine, layout: LayerLayout): void {
+    const keys = this.groupKeys(layout);
+    const suppressionChanged = this.engine.suppressionVersion !== this.bakedSuppression;
+    for (const name of GROUPS) {
+      const group = this.groups[name];
+      if (suppressionChanged || group.key !== keys[name]) {
+        group.valid = false;
+      }
+    }
+    const stale = GROUPS.filter((name) => !this.groups[name].valid);
+    const viewChanged = !affineEquals(this.bakeMatrix, device);
+    if (stale.length > 0) {
+      // All caches must share one matrix, so a view change while rebuilding rebuilds them all.
+      this.rebake(viewChanged ? GROUPS : stale, device, layout, keys);
       return;
     }
-    if (affineEquals(this.bakeMatrix, device)) {
+    if (!viewChanged) {
       return;
     }
     if (this.stats.lastRebakeMs <= this.rebakeBudgetMs) {
-      this.rebake(device);
+      this.rebake(GROUPS, device, layout, keys);
     } else {
       this.scheduleSettledRebake();
     }
   }
 
-  private rebake(device: Affine): void {
-    const started = this.now();
-    const { context, canvas } = this.bake;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    setContextTransform(context, device);
-    for (const stroke of this.engine.document.strokes) {
-      if (!this.engine.isSuppressed(stroke.id)) {
-        drawStroke(context, stroke, this.renderOptions);
-      }
+  private rebake(
+    names: readonly GroupName[],
+    device: Affine,
+    layout: LayerLayout,
+    keys: Record<GroupName, string>,
+  ): void {
+    const strokes = strokesByLayer(this.engine.document.strokes, (stroke) =>
+      this.engine.isSuppressed(stroke.id),
+    );
+    for (const name of names) {
+      const started = this.now();
+      this.bakeGroup(name, device, layout, strokes);
+      const group = this.groups[name];
+      group.valid = true;
+      group.key = keys[name];
+      group.costMs = this.now() - started;
     }
     this.bakeMatrix = device;
-    this.bakeValid = true;
     this.bakedSuppression = this.engine.suppressionVersion;
+    this.bakedActiveLayerId = layout.active.id;
+    this.bakedGroupOf = new Map([
+      ...layout.below.map((layer) => [layer.id, 'below'] as const),
+      [layout.active.id, 'active'] as const,
+      ...layout.above.map((layer) => [layer.id, 'above'] as const),
+    ]);
     this.stats = {
       ...this.stats,
       fullRebakes: this.stats.fullRebakes + 1,
-      lastRebakeMs: this.now() - started,
+      groupRebakes: this.stats.groupRebakes + names.length,
+      lastRebakeMs: GROUPS.reduce((total, name) => total + this.groups[name].costMs, 0),
     };
+  }
+
+  private bakeGroup(
+    name: GroupName,
+    device: Affine,
+    layout: LayerLayout,
+    strokes: ReadonlyMap<string, readonly Stroke[]>,
+  ): void {
+    const group = this.groups[name];
+    if (name === 'active') {
+      // Always kept, even when empty, so new strokes can be baked into it incrementally.
+      const surface = this.ensureGroupSurface(group);
+      clearSurface(surface);
+      group.drawable = layout.active.visible;
+      if (layout.active.visible) {
+        paintStrokes(
+          surface.context,
+          strokes.get(layout.active.id) ?? [],
+          device,
+          this.renderOptions,
+        );
+      }
+      return;
+    }
+    const layers = layout[name].filter((layer) => layer.visible && strokes.has(layer.id));
+    group.drawable = layers.length > 0;
+    if (!group.drawable) {
+      return; // nothing to draw: no need to allocate (or clear) a full-size bitmap
+    }
+    const surface = this.ensureGroupSurface(group);
+    clearSurface(surface);
+    compositeLayers(surface, this.ensureScratch(), layers, strokes, device, this.renderOptions);
   }
 
   private scheduleSettledRebake(): void {
@@ -369,10 +529,25 @@ export class CanvasRenderer {
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null;
       if (!this.disposed) {
-        this.rebake(this.deviceMatrix());
+        const layout = this.layout();
+        this.rebake(GROUPS, this.deviceMatrix(), layout, this.groupKeys(layout));
         this.renderNow();
       }
     }, this.settleDelayMs);
+  }
+
+  private drawGroup(group: LayerGroup, bakeToDisplay: Affine): void {
+    if (group.drawable && group.surface !== null) {
+      this.drawSurface(group.surface, bakeToDisplay, 1);
+    }
+  }
+
+  private drawSurface(surface: CanvasSurface, matrix: Affine, alpha: number): void {
+    const { context } = this.display;
+    setContextTransform(context, matrix);
+    context.globalAlpha = alpha;
+    context.drawImage(surface.canvas, 0, 0);
+    context.globalAlpha = 1;
   }
 
   private drawTransientEdit(context: CanvasRenderingContext2D, device: Affine): void {
@@ -380,18 +555,21 @@ export class CanvasRenderer {
     if (edit === null) {
       return;
     }
-    // Iterate in paint order so overlapping transient strokes keep their stacking.
-    for (const stroke of this.engine.document.strokes) {
+    // Iterate in paint order so overlapping transient strokes keep their stacking. They are drawn
+    // above every layer while the edit lasts, with their layer's opacity applied per stroke.
+    const { document } = this.engine;
+    for (const stroke of document.strokes) {
       if (!edit.ids.has(stroke.id)) {
         continue;
       }
+      const opacity = stroke.opacity * (document.getLayer(stroke.layerId)?.opacity ?? 1);
       if (edit.kind === 'move') {
         setContextTransform(context, multiplyAffine(device, translateAffine(edit.dx, edit.dy)));
-        drawStroke(context, stroke, this.renderOptions);
+        drawStroke(context, { ...stroke, opacity }, this.renderOptions);
       } else {
         // Strokes about to be erased are shown as faint ghosts until the eraser is released.
         setContextTransform(context, device);
-        drawStroke(context, { ...stroke, opacity: stroke.opacity * 0.25 }, this.renderOptions);
+        drawStroke(context, { ...stroke, opacity: opacity * 0.25 }, this.renderOptions);
       }
     }
   }
@@ -468,13 +646,30 @@ export class CanvasRenderer {
     }
   }
 
-  private ensureScratch(): CanvasSurface {
-    if (this.scratch === null) {
-      // Allocated lazily: most sessions never need the extra full-size buffer.
-      this.scratch = createSurface();
-      this.scratch.canvas.width = this.display.canvas.width;
-      this.scratch.canvas.height = this.display.canvas.height;
+  private ensureGroupSurface(group: LayerGroup): CanvasSurface {
+    if (group.surface === null) {
+      // Allocated lazily: a single-layer drawing never needs the below/above bitmaps.
+      group.surface = this.createSizedSurface();
     }
+    return group.surface;
+  }
+
+  private ensureScratch(): CanvasSurface {
+    // Allocated lazily: most sessions never need the extra full-size buffer.
+    this.scratch ??= this.createSizedSurface();
     return this.scratch;
+  }
+
+  private createSizedSurface(): CanvasSurface {
+    const surface = createSurface();
+    surface.canvas.width = this.display.canvas.width;
+    surface.canvas.height = this.display.canvas.height;
+    return surface;
+  }
+
+  private surfaces(): CanvasSurface[] {
+    return [this.display, ...GROUPS.map((name) => this.groups[name].surface), this.scratch].filter(
+      (surface): surface is CanvasSurface => surface !== null,
+    );
   }
 }

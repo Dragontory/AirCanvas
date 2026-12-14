@@ -6,8 +6,8 @@ import {
   type ToolId,
 } from '../state/tools';
 import type { DrawingEngine } from '../engine/drawingEngine';
-import { contentBounds } from '../engine/geometry';
 import { clampSize } from '../engine/brushes';
+import { MAX_LAYERS } from '../engine/types';
 import { CLEAR_MENU_ITEM } from '../input/handInput';
 import type { MenuItem, MenuSource } from '../input/radialMenu';
 import { useEditorStore } from '../state/editorStore';
@@ -25,6 +25,9 @@ const MENU_TOOLS: readonly ToolId[] = [
   'select',
   'hand',
 ];
+
+/** Layers listed in the Layers submenu (the topmost ones), beside "New layer". */
+export const MAX_MENU_LAYERS = 7;
 
 /** Number of size presets in the Size submenu. */
 const SIZE_STEPS = 6;
@@ -87,14 +90,37 @@ export function createHandMenu(engine: DrawingEngine): MenuSource {
       active: editor().color === color.hex,
     }));
 
+  /** New layer, then the layers top first. Locked or hidden ones cannot take strokes. */
+  const layerItems = (): readonly MenuItem[] => {
+    const { layers, activeLayerId } = engine.getSnapshot();
+    return [
+      {
+        id: 'layers.new',
+        label: 'New layer',
+        icon: 'layer-add',
+        disabled: layers.length >= MAX_LAYERS,
+      },
+      ...[...layers]
+        .reverse()
+        .slice(0, MAX_MENU_LAYERS)
+        .map((layer) => ({
+          id: `layer.${layer.id}`,
+          label: layer.name,
+          active: layer.id === activeLayerId,
+          disabled: layer.locked || !layer.visible,
+        })),
+    ];
+  };
+
   const canvasItems = (): readonly MenuItem[] => {
     const empty = engine.document.strokes.length === 0;
     return [
       { id: 'view.zoom-in', label: 'Zoom in', icon: 'zoom-in', keepOpen: true },
       { id: 'view.fit', label: 'Fit drawing', icon: 'fit', disabled: empty },
-      { id: CLEAR_MENU_ITEM, label: 'Clear canvas', icon: 'clear', disabled: empty },
+      { id: CLEAR_MENU_ITEM, label: 'Clear canvas', icon: 'clear', disabled: !engine.canClear() },
       { id: 'view.reset', label: 'Reset view', icon: 'reset' },
       { id: 'view.zoom-out', label: 'Zoom out', icon: 'zoom-out', keepOpen: true },
+      { id: 'layers', label: 'Layers', icon: 'layers', children: layerItems },
     ];
   };
 
@@ -149,6 +175,12 @@ export function createHandMenu(engine: DrawingEngine): MenuSource {
             state.selectTool('pen');
           }
           return;
+        case 'layers':
+          engine.addLayer();
+          return;
+        case 'layer':
+          engine.setActiveLayer(value);
+          return;
         case 'undo':
           engine.undo();
           return;
@@ -162,7 +194,7 @@ export function createHandMenu(engine: DrawingEngine): MenuSource {
           } else if (value === 'zoom-out') {
             view.zoomBy(1 / ZOOM_STEP);
           } else if (value === 'fit') {
-            view.fitTo(contentBounds(engine.document.strokes));
+            view.fitTo(engine.visibleBounds());
           } else {
             view.resetView();
           }

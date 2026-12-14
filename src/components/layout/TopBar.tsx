@@ -1,4 +1,6 @@
 import {
+  Download,
+  FolderOpen,
   Hand,
   Keyboard,
   Maximize2,
@@ -17,6 +19,7 @@ import { useTrackingSession, useTrackingState } from '../../app/trackingContext'
 import type { FullscreenControls } from '../../hooks/useFullscreen';
 import { useEditorStore } from '../../state/editorStore';
 import { LogoMark } from '../brand/LogoMark';
+import { SaveStatus } from '../project/SaveStatus';
 import { IconButton } from '../ui/IconButton';
 import { DrawingNameField } from './DrawingNameField';
 
@@ -69,7 +72,16 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
         <span className="text-[13px] font-semibold tracking-tight text-ink">AirCanvas</span>
       </div>
       <div className="h-5 w-px bg-line" aria-hidden="true" />
+      <IconButton
+        icon={FolderOpen}
+        label="Drawings"
+        shortcut={shortcutLabel('show-projects', apple)}
+        onClick={() => {
+          showDialog('projects');
+        }}
+      />
       <DrawingNameField />
+      <SaveStatus />
 
       <div className="flex-1" />
 
@@ -86,6 +98,15 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
         shortcut={shortcutLabel('redo', apple)}
         disabled={!canRedo}
         onClick={() => engine.redo()}
+      />
+
+      <IconButton
+        icon={Download}
+        label="Export"
+        shortcut={shortcutLabel('show-export', apple)}
+        onClick={() => {
+          showDialog('export');
+        }}
       />
 
       <div className="mx-1 h-5 w-px bg-line" aria-hidden="true" />

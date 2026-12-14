@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **6 of 11 — complete**, awaiting review                            |
-| Next iteration     | 7 — Layers, projects, persistence and export                       |
-| Approx. completion | ~55%                                                               |
+| Current iteration  | **7 of 11 — complete**, awaiting review                            |
+| Next iteration     | 8 — AR drawing mode and smart shape recognition                    |
+| Approx. completion | ~64%                                                               |
 | Last updated       | 2026-12-14                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -32,8 +32,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 4   | Signal processing and stroke smoothing           | ✅ Complete |
 | 5   | Gesture engine and hands-free drawing            | ✅ Complete |
 | 6   | Radial menu and two-handed interaction           | ✅ Complete |
-| 7   | Layers, projects, persistence and export         | ⏳ Next     |
-| 8   | AR drawing mode and smart shape recognition      | Planned     |
+| 7   | Layers, projects, persistence and export         | ✅ Complete |
+| 8   | AR drawing mode and smart shape recognition      | ⏳ Next     |
 | 9   | Spatial (3D) drawing mode                        | Planned     |
 | 10  | Replay and timelapse, settings, calibration      | Planned     |
 | 11  | Performance instrumentation, Python lab, release | Planned     |
@@ -207,13 +207,51 @@ Hand-off to iteration 7: the menu tree lives in `src/app/handMenu.ts`, so new co
 save, export) can be added as items or a submenu. The engine still has one implicit layer
 (`layerId` on strokes); every new control must also be reachable by the mouse.
 
-## 7. Layers, projects, persistence and export
+## 7. Layers, projects, persistence and export ✅
 
-- [ ] Layers: create, rename, delete, reorder, hide, lock, opacity (per-layer render caches)
-- [ ] IndexedDB projects: new, save, load, autosave, crash/refresh recovery, recent projects
-- [ ] Versioned project file format with schema validation and helpful import errors
-- [ ] Export: PNG, transparent PNG, SVG, project JSON
-- [ ] Tests: serialization round-trips, migrations, invalid imports, large histories
+**Goal:** organise a drawing in layers, never lose it, and take it out of the app.
+
+- [x] Layers in the document (stacking order, up to 32): create (above the active layer),
+      rename, delete (with its strokes), reorder, opacity — all undoable, opacity-slider drags
+      merged into one step; hide/show and lock/unlock are view state outside the undo history
+- [x] Active layer receives new strokes; locked or hidden layers refuse drawing, selection,
+      stroke erasing and deletion; Clear canvas spares locked layers; pixel erasers cut only
+      their own layer; Fit drawing frames visible layers only
+- [x] Renderer: three caches (below / active / above) for any number of layers, each layer
+      rendered in isolation then composited with its opacity; drawing stays incremental;
+      changing the active layer's opacity needs no rebuild; exact previews on translucent layers
+- [x] Layers tab (eye, name, stroke count, lock per row; name field, opacity slider, move up/down,
+      delete); canvas notice with one-click fix when the active layer is locked or hidden;
+      Layers submenu (new layer, switch layer) in the gesture menu under Canvas
+- [x] Project format `aircanvas/project` v1 (`docs/project-format.md`): layers, strokes with
+      timestamps, canvas settings, view, active layer; compact sample arrays; shapes stored
+      exactly; readable JSON with one line per layer/stroke
+- [x] Validation that reports every problem with its path (up to 12), no cascading errors,
+      plain-language messages for non-JSON, wrong format, hand-tracking recordings and newer
+      versions; size limits; migration pipeline (none needed yet: v1 is the first format)
+- [x] IndexedDB storage (summaries + files stores, one transaction per save); autosave 1 s after
+      the last change (at most 8 s while editing continues), save on tab hide and page close,
+      Ctrl+S; recovery of the last drawing after a reload; recent drawings with thumbnails;
+      new, open, delete (confirmed), import; editable name; save status in the top bar; the
+      browser only warns on leaving while a change is not yet stored
+- [x] Export dialog: PNG and transparent PNG at 1×/2×/4× (capped to browser canvas limits), SVG
+      (Bézier paths, exact shapes, one Inkscape layer group per layer, eraser masks), project
+      JSON; hidden layers never exported
+- [x] Tests: round trips (incl. 5,000 strokes / 200,000 samples), idempotent re-serialisation,
+      migrations, invalid imports, layer commands, renderer caches, storage/recovery manager,
+      SVG structure, App flows; 703 tests
+- [x] Browser verification in headless Chromium (mouse input, real IndexedDB): per-layer erasing
+      checked on canvas pixels, recovery after reload, all four exports decoded, import of the
+      exported file, rejected import (`docs/testing.md`, iteration 7 log)
+- [ ] Unit tests for the IndexedDB adapter itself: **not done** (adding `fake-indexeddb` was not
+      approved in this session; the adapter is verified in headless Chromium only)
+
+Hand-off to iteration 8: AR mode needs a video layer beneath the canvas and composite export —
+`renderRaster` (`src/project/exportRaster.ts`) composites layers onto any canvas, so a video frame
+can be drawn first. Shape recognition can replace a freehand stroke with a shape stroke via a new
+command (`UpdateStrokes`-style, keeping id, layer and timestamps). Project files must keep
+round-tripping: new stroke kinds need a format version bump and a migration in
+`PROJECT_MIGRATIONS`.
 
 ## 8. AR drawing mode and smart shape recognition
 
@@ -289,3 +327,11 @@ save, export) can be added as items or a submenu. The engine still has one impli
 | 2026-12-14 | Strokes younger than 300 ms are discarded when the second hand pinches   | Two pinches are never exactly simultaneous; the first one should not leave ink             |
 | 2026-12-14 | Menu items chosen by direction; choice taken at the pinch start          | Small movements reach every item; closing the fingers cannot change the choice             |
 | 2026-12-14 | Clear confirmation is a non-modal card answered by gesture or mouse      | A modal dialog could not be answered by hand; clearing stays undoable                      |
+| 2026-12-14 | Three layer caches (below / active / above) instead of one per layer     | Memory independent of layer count; drawing touches only the active cache                   |
+| 2026-12-14 | Each layer composited in isolation, then drawn with its opacity          | Erasers cut only their own layer; translucent layers do not show their own overlaps        |
+| 2026-12-14 | Visibility and lock are not undoable; name, opacity and order are        | Toggling what you see is not an edit; matches common editors                               |
+| 2026-12-14 | One JSON format for files and IndexedDB, validated on every read         | A damaged database record is reported like a damaged file, never crashes the editor        |
+| 2026-12-14 | Samples stored as flat arrays rounded to 1/100 unit                      | ~2.5× smaller files; error far below a pixel; re-serialising is lossless                   |
+| 2026-12-14 | Shapes saved as exact descriptors, outline rebuilt on load               | A hand-edited file cannot make a shape's outline disagree with the shape                   |
+| 2026-12-14 | Autosave after 1 s of quiet (max 8 s), not on every stroke               | Bounded loss on a crash without writing during continuous drawing                          |
+| 2026-12-14 | SVG erasers exported as luminance masks over earlier ink                 | Same arithmetic as `destination-out`; later ink stays uncut, as on the canvas              |

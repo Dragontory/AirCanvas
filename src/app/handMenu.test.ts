@@ -76,4 +76,34 @@ describe('hand menu', () => {
     const canvas = menu.root().find((item) => item.id === 'canvas')!.children!();
     expect(canvas.find((item) => item.id === CLEAR_MENU_ITEM)!.disabled).toBe(false);
   });
+
+  it('adds layers and switches the active layer, top layer first', () => {
+    const engine = engineWithStroke();
+    const menu = createHandMenu(engine);
+    const layers = () =>
+      menu.root().find((item) => item.id === 'canvas')!.children!().find(
+        (item) => item.id === 'layers',
+      )!.children!();
+    menu.activate('layers.new');
+    expect(engine.layers).toHaveLength(2);
+    expect(layers().map((item) => [item.label, item.active === true])).toEqual([
+      ['New layer', false],
+      ['Layer 2', true],
+      ['Layer 1', false],
+    ]);
+    menu.activate(`layer.${engine.layers[0]!.id}`);
+    expect(engine.activeLayerId).toBe(engine.layers[0]!.id);
+
+    engine.setLayerLocked(engine.layers[1]!.id, true);
+    expect(layers()[1]!.disabled).toBe(true);
+  });
+
+  it('disables Clear canvas when every stroke is on a locked layer', () => {
+    const engine = engineWithStroke();
+    engine.setLayerLocked(engine.activeLayerId, true);
+    const canvas = createHandMenu(engine)
+      .root()
+      .find((item) => item.id === 'canvas')!.children!();
+    expect(canvas.find((item) => item.id === CLEAR_MENU_ITEM)!.disabled).toBe(true);
+  });
 });

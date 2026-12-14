@@ -14,9 +14,9 @@ import {
   type ToolId,
 } from './tools';
 
-export type DialogId = 'clear-canvas' | 'shortcuts';
+export type DialogId = 'clear-canvas' | 'shortcuts' | 'projects' | 'export';
 
-export type SidePanelTab = 'properties' | 'tracking';
+export type SidePanelTab = 'properties' | 'layers' | 'tracking';
 
 export interface ToolSettings {
   readonly size: number;

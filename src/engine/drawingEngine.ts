@@ -1,19 +1,33 @@
-import { boundsIntersect, boundsOfPoints, expandBounds } from '../math/bounds';
+import { boundsIntersect, boundsOfPoints, expandBounds, type Bounds } from '../math/bounds';
 import type { Vec2 } from '../math/vec2';
 import {
+  AddLayerCommand,
   AddStrokeCommand,
   ClearCanvasCommand,
+  DeleteLayerCommand,
   DeleteStrokesCommand,
+  EditLayerCommand,
+  MoveLayerCommand,
   MoveStrokesCommand,
 } from './commands';
-import { DrawingDocument, type DocumentChange } from './document';
-import { hitTestStroke, isSelectable, strokeBounds } from './geometry';
+import { DrawingDocument, type DocumentChange, type DocumentContents } from './document';
+import {
+  contentBounds,
+  findTopmostStrokeAt,
+  hitTestStroke,
+  isSelectable,
+  strokeBounds,
+} from './geometry';
 import { CommandHistory, DEFAULT_HISTORY_LIMIT } from './history';
 import { createId } from './ids';
 import { isDegenerateShape, ShapeBuilder } from './shapes';
 import { DEFAULT_MIN_POINT_DISTANCE, StrokeBuilder } from './strokeBuilder';
 import {
-  DEFAULT_LAYER_ID,
+  createLayer,
+  DEFAULT_LAYER,
+  MAX_LAYER_NAME_LENGTH,
+  MAX_LAYERS,
+  type Layer,
   type ShapeDescriptor,
   type Stroke,
   type StrokePoint,
@@ -33,7 +47,13 @@ export interface EngineSnapshot {
   readonly pointCount: number;
   readonly isDrawing: boolean;
   readonly selectionCount: number;
+  /** Layers in stacking order (bottom first). The array changes identity on every change. */
+  readonly layers: readonly Layer[];
+  readonly activeLayerId: string;
 }
+
+/** Why new strokes cannot go on the active layer right now. */
+export type DrawBlock = 'locked' | 'hidden';
 
 /** Read-only view of the stroke currently being drawn (freehand or shape). */
 export interface ActiveStroke {
@@ -59,7 +79,6 @@ export type TransientEdit =
 
 export interface DrawingEngineOptions {
   readonly createId?: () => string;
-  readonly layerId?: string;
   readonly minPointDistance?: number;
   readonly historyLimit?: number;
 }
@@ -89,14 +108,18 @@ export class DrawingEngine {
   private readonly snapshotListeners = new Set<() => void>();
   private readonly liveListeners = new Set<() => void>();
   private readonly generateId: () => string;
-  private readonly layerId: string;
+  private currentLayerId = DEFAULT_LAYER.id;
+  /** Stacking index of the active layer when last seen, to pick a neighbour if it disappears. */
+  private currentLayerIndex = 0;
+  /** Layer the in-progress stroke will be committed to. */
+  private strokeLayerId = DEFAULT_LAYER.id;
+  private editableCache: { version: number; strokes: readonly Stroke[] } | null = null;
   private readonly minPointDistance: number;
   /** While > 0, snapshot refreshes are deferred so subscribers only see consistent end states. */
   private batchDepth = 0;
 
   constructor(options: DrawingEngineOptions = {}) {
     this.generateId = options.createId ?? createId;
-    this.layerId = options.layerId ?? DEFAULT_LAYER_ID;
     this.minPointDistance = options.minPointDistance ?? DEFAULT_MIN_POINT_DISTANCE;
     this.history = new CommandHistory(this.document, options.historyLimit ?? DEFAULT_HISTORY_LIMIT);
     this.snapshot = this.computeSnapshot();
@@ -119,17 +142,23 @@ export class DrawingEngine {
   }
 
   /**
-   * Starts a freehand stroke. If another stroke is somehow still open (e.g. a lost pointer-up
-   * event), it is committed first so input is never silently discarded.
+   * Starts a freehand stroke on the active layer. If another stroke is somehow still open (e.g.
+   * a lost pointer-up event), it is committed first so input is never silently discarded.
+   * Returns false, and starts nothing, while the active layer is locked or hidden.
    */
-  beginStroke(style: StrokeStyle, firstPoint: StrokePoint, startedAt: number): void {
-    this.batched(() => {
+  beginStroke(style: StrokeStyle, firstPoint: StrokePoint, startedAt: number): boolean {
+    return this.batched(() => {
       this.endStroke();
       this.cancelTransient();
+      if (this.drawBlock !== null) {
+        return false;
+      }
       const builder = new StrokeBuilder(style, startedAt, this.minPointDistance);
       builder.add(firstPoint);
       this.active = builder;
+      this.strokeLayerId = this.currentLayerId;
       this.emitLive();
+      return true;
     });
   }
 
@@ -146,12 +175,17 @@ export class DrawingEngine {
   }
 
   /** Starts a shape stroke (line, rectangle, ellipse) described in world coordinates. */
-  beginShape(style: StrokeStyle, shape: ShapeDescriptor, startedAt: number): void {
-    this.batched(() => {
+  beginShape(style: StrokeStyle, shape: ShapeDescriptor, startedAt: number): boolean {
+    return this.batched(() => {
       this.endStroke();
       this.cancelTransient();
+      if (this.drawBlock !== null) {
+        return false;
+      }
       this.active = new ShapeBuilder(style, shape, startedAt);
+      this.strokeLayerId = this.currentLayerId;
       this.emitLive();
+      return true;
     });
   }
 
@@ -178,7 +212,7 @@ export class DrawingEngine {
     }
     return this.batched(() => {
       this.active = null;
-      const stroke = active.build(this.generateId(), this.layerId);
+      const stroke = active.build(this.generateId(), this.strokeLayerId);
       this.history.execute(new AddStrokeCommand(stroke));
       this.emitLive();
       return stroke;
@@ -215,16 +249,241 @@ export class DrawingEngine {
     });
   }
 
-  /** Removes all strokes as a single undoable edit. Returns false if there was nothing to clear. */
+  /** Whether {@link clear} would remove anything (strokes on unlocked layers). */
+  canClear(): boolean {
+    return this.document.strokes.some((stroke) => !this.isLockedLayer(stroke.layerId));
+  }
+
+  /**
+   * Removes all strokes on unlocked layers as a single undoable edit. Returns false if there was
+   * nothing to clear.
+   */
   clear(): boolean {
     return this.batched(() => {
       this.finishInteractions();
-      if (this.document.strokeCount === 0) {
+      if (!this.canClear()) {
         return false;
       }
       this.history.execute(new ClearCanvasCommand());
       return true;
     });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Layers
+  // ---------------------------------------------------------------------------------------------
+
+  get layers(): readonly Layer[] {
+    return this.document.layers;
+  }
+
+  get activeLayerId(): string {
+    return this.currentLayerId;
+  }
+
+  get activeLayer(): Layer {
+    return this.document.getLayer(this.currentLayerId) ?? this.document.layers[0]!;
+  }
+
+  /** Why the active layer cannot take new strokes, or `null` if it can. */
+  get drawBlock(): DrawBlock | null {
+    const layer = this.activeLayer;
+    return layer.locked ? 'locked' : !layer.visible ? 'hidden' : null;
+  }
+
+  /** Visible and unlocked layers accept selection, erasing and moving. */
+  isEditableLayer(id: string): boolean {
+    const layer = this.document.getLayer(id);
+    return layer !== undefined && layer.visible && !layer.locked;
+  }
+
+  /** Strokes that can be selected, moved or stroke-erased, in paint order. Cached per change. */
+  editableStrokes(): readonly Stroke[] {
+    const version = this.document.version;
+    if (this.editableCache?.version !== version) {
+      const editable = new Set(
+        this.document.layers.filter((layer) => layer.visible && !layer.locked).map((l) => l.id),
+      );
+      this.editableCache = {
+        version,
+        strokes: this.document.strokes.filter(
+          (stroke) => isSelectable(stroke) && editable.has(stroke.layerId),
+        ),
+      };
+    }
+    return this.editableCache.strokes;
+  }
+
+  /** Bounds of the ink on visible layers (eraser cuts excluded), or `null` if there is none. */
+  visibleBounds(): Bounds | null {
+    const hidden = new Set(this.document.layers.filter((l) => !l.visible).map((l) => l.id));
+    return contentBounds(
+      hidden.size === 0
+        ? this.document.strokes
+        : this.document.strokes.filter((stroke) => !hidden.has(stroke.layerId)),
+    );
+  }
+
+  /** The topmost editable stroke within `tolerance` world units of `point`. */
+  strokeAt(point: Vec2, tolerance: number): Stroke | null {
+    return findTopmostStrokeAt(this.editableStrokes(), point, tolerance);
+  }
+
+  /** Makes a layer the target for new strokes. Commits an in-progress stroke first. */
+  setActiveLayer(id: string): boolean {
+    if (this.document.getLayer(id) === undefined) {
+      return false;
+    }
+    if (id === this.currentLayerId) {
+      return true;
+    }
+    this.batched(() => {
+      this.endStroke();
+      this.currentLayerId = id;
+      this.currentLayerIndex = this.document.layerIndex(id);
+      this.emitLive();
+    });
+    return true;
+  }
+
+  /** A default name that is not in use: "Layer N" with N one more than the highest so far. */
+  nextLayerName(): string {
+    let highest = 0;
+    for (const layer of this.document.layers) {
+      const match = /^Layer (\d+)$/.exec(layer.name);
+      highest = Math.max(highest, match === null ? 0 : Number(match[1]));
+    }
+    return `Layer ${Math.max(highest, this.document.layers.length) + 1}`;
+  }
+
+  /**
+   * Adds a layer directly above the active one and makes it active (undoable). Returns the new
+   * layer, or null when the document already has {@link MAX_LAYERS} layers.
+   */
+  addLayer(name?: string): Layer | null {
+    if (this.document.layers.length >= MAX_LAYERS) {
+      return null;
+    }
+    return this.batched(() => {
+      this.finishInteractions();
+      const layer = createLayer(
+        `layer-${this.generateId()}`,
+        sanitizeLayerName(name ?? '') ?? this.nextLayerName(),
+      );
+      const index = this.document.layerIndex(this.currentLayerId) + 1;
+      this.history.execute(new AddLayerCommand(layer, index));
+      this.setActiveLayer(layer.id);
+      return layer;
+    });
+  }
+
+  /**
+   * Deletes a layer and its strokes (undoable). The last remaining layer and locked layers
+   * cannot be deleted. The layer below becomes active if the active layer was deleted.
+   */
+  deleteLayer(id: string = this.currentLayerId): boolean {
+    const layer = this.document.getLayer(id);
+    if (layer === undefined || layer.locked || this.document.layers.length <= 1) {
+      return false;
+    }
+    this.batched(() => {
+      this.finishInteractions();
+      this.history.execute(new DeleteLayerCommand(id));
+    });
+    return true;
+  }
+
+  /** Renames a layer (undoable). Whitespace is collapsed; an empty name is rejected. */
+  renameLayer(id: string, name: string): boolean {
+    const layer = this.document.getLayer(id);
+    const cleaned = sanitizeLayerName(name);
+    if (layer === undefined || cleaned === null) {
+      return false;
+    }
+    if (cleaned !== layer.name) {
+      this.batched(() => {
+        this.history.execute(new EditLayerCommand(id, { name: cleaned }));
+      });
+    }
+    return true;
+  }
+
+  /** Sets a layer's opacity (undoable; a slider drag undoes as one step). */
+  setLayerOpacity(id: string, opacity: number): boolean {
+    const layer = this.document.getLayer(id);
+    if (layer === undefined || !Number.isFinite(opacity)) {
+      return false;
+    }
+    const clamped = Math.min(1, Math.max(0, opacity));
+    if (clamped !== layer.opacity) {
+      this.batched(() => {
+        this.history.execute(new EditLayerCommand(id, { opacity: clamped }));
+      });
+    }
+    return true;
+  }
+
+  /** Moves a layer to `index` in the stacking order, 0 being the bottom (undoable). */
+  moveLayer(id: string, index: number): boolean {
+    const from = this.document.layerIndex(id);
+    if (from < 0 || !Number.isInteger(index) || index < 0 || index >= this.layers.length) {
+      return false;
+    }
+    if (index !== from) {
+      this.batched(() => {
+        this.finishInteractions();
+        this.history.execute(new MoveLayerCommand(id, index));
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Shows or hides a layer. Visibility and locking are view state rather than edits, so they are
+   * not recorded in the undo history (they are saved with the project).
+   */
+  setLayerVisible(id: string, visible: boolean): boolean {
+    return this.updateLayerState(id, { visible });
+  }
+
+  /** Locks or unlocks a layer: locked layers cannot be drawn on, erased, selected or deleted. */
+  setLayerLocked(id: string, locked: boolean): boolean {
+    return this.updateLayerState(id, { locked });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Whole-document operations
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Replaces the document (opening a project). The undo history is forgotten: undoing past a
+   * load would mix two drawings.
+   */
+  loadContents(contents: DocumentContents, activeLayerId?: string): void {
+    this.batched(() => {
+      this.cancelStroke();
+      this.cancelTransient();
+      this.selected = EMPTY_SELECTION;
+      this.document.replaceContents(contents);
+      const active =
+        activeLayerId !== undefined && this.document.getLayer(activeLayerId) !== undefined
+          ? activeLayerId
+          : this.document.layers.at(-1)!.id;
+      this.currentLayerId = active;
+      this.currentLayerIndex = this.document.layerIndex(active);
+      this.history.reset();
+      this.emitLive();
+    });
+  }
+
+  /** Starts an empty document with a single default layer. */
+  resetDocument(): void {
+    this.loadContents({ layers: [DEFAULT_LAYER], strokes: [] }, DEFAULT_LAYER.id);
+  }
+
+  /** The document's layers and strokes (for saving and exporting). */
+  get contents(): DocumentContents {
+    return { layers: this.document.layers, strokes: this.document.strokes };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -235,12 +494,15 @@ export class DrawingEngine {
     return this.selected;
   }
 
-  /** Replaces the selection. Unknown ids and eraser strokes are ignored. */
+  /**
+   * Replaces the selection. Unknown ids, eraser strokes and strokes on hidden or locked layers
+   * are ignored.
+   */
   setSelection(ids: Iterable<string>): void {
     const next = new Set<string>();
     for (const id of ids) {
       const stroke = this.document.getStroke(id);
-      if (stroke !== undefined && isSelectable(stroke)) {
+      if (stroke !== undefined && this.isEditable(stroke)) {
         next.add(id);
       }
     }
@@ -257,8 +519,9 @@ export class DrawingEngine {
     this.setSelection([]);
   }
 
+  /** Selects every editable stroke (on visible, unlocked layers). */
   selectAll(): void {
-    this.setSelection(this.document.strokes.map((stroke) => stroke.id));
+    this.setSelection(this.editableStrokes().map((stroke) => stroke.id));
   }
 
   /** Deletes the selected strokes as one undoable edit. */
@@ -367,7 +630,7 @@ export class DrawingEngine {
     for (const stroke of this.document.strokes) {
       if (
         !hit.has(stroke.id) &&
-        isSelectable(stroke) &&
+        this.isEditable(stroke) &&
         boundsIntersect(strokeBounds(stroke), searchBounds) &&
         points.some((point) => hitTestStroke(stroke, point, radius))
       ) {
@@ -430,21 +693,77 @@ export class DrawingEngine {
   // ---------------------------------------------------------------------------------------------
 
   private readonly handleDocumentChange = (change: DocumentChange): void => {
+    if (change.kind === 'layers' || change.kind === 'replace-all') {
+      this.ensureActiveLayer();
+    }
     if (
-      (change.kind === 'remove' ||
-        change.kind === 'remove-many' ||
-        change.kind === 'replace-all') &&
-      [...this.selected].some((id) => this.document.getStroke(id) === undefined)
+      change.kind === 'remove' ||
+      change.kind === 'remove-many' ||
+      change.kind === 'replace-all' ||
+      change.kind === 'layers'
     ) {
-      // Strokes removed by undo, delete or clear can no longer be selected.
-      const remaining = [...this.selected].filter(
-        (id) => this.document.getStroke(id) !== undefined,
-      );
-      this.selected = remaining.length === 0 ? EMPTY_SELECTION : new Set(remaining);
-      this.emitLive();
+      // Strokes removed by undo, delete or clear, or whose layer was hidden or locked, can no
+      // longer be selected.
+      const remaining = [...this.selected].filter((id) => {
+        const stroke = this.document.getStroke(id);
+        return stroke !== undefined && this.isEditable(stroke);
+      });
+      if (remaining.length !== this.selected.size) {
+        this.selected = remaining.length === 0 ? EMPTY_SELECTION : new Set(remaining);
+        const edit = this.transientEdit;
+        if (edit !== null && [...edit.ids].some((id) => !this.selected.has(id))) {
+          this.setTransient(null, true);
+        }
+        this.emitLive();
+      }
     }
     this.refreshSnapshot();
   };
+
+  /** Keeps the active layer valid when layers are removed (delete, undo of add, load). */
+  private ensureActiveLayer(): void {
+    const layers = this.document.layers;
+    const index = this.document.layerIndex(this.currentLayerId);
+    if (index >= 0) {
+      this.currentLayerIndex = index;
+      return;
+    }
+    // The layer below the removed one takes over; the bottom layer if it was the bottom.
+    const fallback = layers[Math.max(0, Math.min(this.currentLayerIndex - 1, layers.length - 1))];
+    this.currentLayerId = fallback?.id ?? DEFAULT_LAYER.id;
+    this.currentLayerIndex = Math.max(0, layers.indexOf(fallback!));
+    this.emitLive();
+  }
+
+  private isLockedLayer(id: string): boolean {
+    return this.document.getLayer(id)?.locked ?? false;
+  }
+
+  private isEditable(stroke: Stroke): boolean {
+    return isSelectable(stroke) && this.isEditableLayer(stroke.layerId);
+  }
+
+  private updateLayerState(
+    id: string,
+    change: Partial<Pick<Layer, 'visible' | 'locked'>>,
+  ): boolean {
+    const layer = this.document.getLayer(id);
+    if (layer === undefined) {
+      return false;
+    }
+    if (
+      (change.visible ?? layer.visible) !== layer.visible ||
+      (change.locked ?? layer.locked) !== layer.locked
+    ) {
+      this.batched(() => {
+        if (id === this.strokeLayerId) {
+          this.endStroke();
+        }
+        this.document.updateLayer({ ...layer, ...change });
+      });
+    }
+    return true;
+  }
 
   private setTransient(edit: TransientEdit | null, idsChanged: boolean): void {
     this.transientEdit = edit;
@@ -491,6 +810,8 @@ export class DrawingEngine {
       pointCount: this.document.pointCount,
       isDrawing: this.active !== null,
       selectionCount: this.selected.size,
+      layers: this.document.layers,
+      activeLayerId: this.currentLayerId,
     };
   }
 
@@ -511,4 +832,10 @@ export class DrawingEngine {
       listener();
     }
   }
+}
+
+/** Collapses whitespace and caps the length; returns null for an empty name. */
+export function sanitizeLayerName(name: string): string | null {
+  const cleaned = name.replace(/\s+/g, ' ').trim().slice(0, MAX_LAYER_NAME_LENGTH).trim();
+  return cleaned.length > 0 ? cleaned : null;
 }

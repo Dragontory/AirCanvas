@@ -25,6 +25,7 @@ import { createLiveValue, type LiveValue } from '../../state/liveValue';
 import { useViewStore, viewStore } from '../../state/viewStore';
 import { useLiveValue } from '../../hooks/useLiveValue';
 import { cx } from '../../utils/cx';
+import { LayerBlockNotice } from './LayerBlockNotice';
 import { HandPromptCard } from './HandPromptCard';
 import { RadialMenu } from './RadialMenu';
 
@@ -171,7 +172,7 @@ export function CanvasViewport() {
         useEditorStore.getState().setToolSize(size);
       },
       menu: createHandMenu(engine),
-      canClear: () => engine.document.strokes.length > 0,
+      canClear: () => engine.canClear(),
       clear: () => {
         engine.clear();
       },
@@ -322,6 +323,7 @@ export function CanvasViewport() {
         aria-label="Drawing canvas"
         className="absolute inset-0 block h-full w-full touch-none"
       />
+      <LayerBlockNotice />
       {menu !== null && (
         <RadialMenu
           state={menu}

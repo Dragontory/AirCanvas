@@ -1,5 +1,5 @@
 import type { DrawingEngine } from '../engine/drawingEngine';
-import { findTopmostStrokeAt, isSelectable, strokeIntersectsPolygon } from '../engine/geometry';
+import { strokeIntersectsPolygon } from '../engine/geometry';
 import { shapeFromDrag, transformShape } from '../engine/shapes';
 import type { ShapeKind, Stroke, StrokePoint, StrokeStyle } from '../engine/types';
 import { clamp } from '../math/scalar';
@@ -258,8 +258,8 @@ export function startToolSession(
         // The screen rectangle becomes a (possibly rotated) quadrilateral in world space.
         const polygon = rectCorners(rect).map(toWorld);
         const ids = new Set(base);
-        for (const stroke of engine.document.strokes) {
-          if (isSelectable(stroke) && strokeIntersectsPolygon(stroke, polygon)) {
+        for (const stroke of engine.editableStrokes()) {
+          if (strokeIntersectsPolygon(stroke, polygon)) {
             ids.add(stroke.id);
           }
         }
@@ -279,7 +279,7 @@ export function startToolSession(
   };
 
   const startSelect = (local: Vec2, additive: boolean): ToolSession => {
-    const hit = findTopmostStrokeAt(engine.document.strokes, toWorld(local), hitTolerance());
+    const hit = engine.strokeAt(toWorld(local), hitTolerance());
     if (hit === null) {
       return startMarquee(local, additive);
     }
