@@ -418,7 +418,76 @@ transform and the second hand's adjustment.
   (`src/spatial/spatialHands.test.ts`) and with a synthetic landmark recording played back in
   the browser ([testing.md](testing.md), iteration 9 log). **Not tried with a physical webcam.**
 
-## 12. Limitations and what is not yet verified
+## 12. Calibration and tracking sensitivity
+
+### Tracking sensitivity
+
+**Sensitivity** (Low, Medium, High; Hand tracking → Hand tracker, or Settings) sets MediaPipe's
+three confidence floors together (`minHandDetectionConfidence`, `minHandPresenceConfidence`,
+`minTrackingConfidence`): 0.7, 0.5 (the library default) and 0.3. High finds hands in dim
+light or at steep angles, but may also follow things that are not hands; Low ignores uncertain
+detections. It changes what the tracker reports, not the gesture thresholds above. The tracker
+options are updated without restarting the camera.
+
+### The calibration wizard
+
+`CalibrationRun` (`src/calibration/calibrationRun.ts`) is a pure state machine fed the session's
+analysed frames, timed by the frames' own timestamps (so a recording plays through it exactly as
+a camera does). Each step needs its condition to **hold** for a while; lapses shorter than
+200 ms are bridged, so one bad frame does not restart a hold. A finished step pauses 700 ms so
+the "Got it" is visible. Every step can be skipped, and so can the whole wizard.
+
+| Step                   | Condition (and hold)                                                                   | Measured                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 1. Position the camera | palm length 7–36% of the image height, palm centre at least 8% from the edges (800 ms) | nothing; hints say "move closer", "move back" or "towards the middle" |
+| 2. Show an open hand   | the classifier's open palm, facing the camera (1 s)                                    | the drawing hand (its handedness) and the median open pinch ratio _o_ |
+| 3. Pinch               | pinch ratio below 0.55 _o_ (700 ms)                                                    | median pinch ratio while closed, _c_                                  |
+| 4. Release the pinch   | pinch ratio above halfway from _c_ to _o_ (500 ms)                                     | median pinch ratio while released, _r_                                |
+| 5. Comfortable area    | 5 s of tracing with the index finger (time with a hand in view)                        | the drawing region                                                    |
+| 6. Try the cursor      | rest 300 ms on each of five targets, mapped through the measured region                | nothing; it checks the result                                         |
+
+The pinch and release conditions are relative to the person's own open hand, not to the
+gesture thresholds being calibrated, so a hand whose pinch the current threshold misses can
+still be calibrated.
+
+The wizard follows one hand: the same tracked id while it stays in view, otherwise a hand of
+the chosen handedness, otherwise the largest palm, so a second hand passing by does not take
+over.
+
+**Pinch threshold.** From the closed ratio _c_ and the released ratio _r_ (both in palm sizes):
+
+- start at a third of the way from _c_ to _r_, `c + (r − c) / 3`, nearer the pinch so a
+  half-closed hand does not draw;
+- keep the release point (threshold × 1.4, §4) below 90% of _r_, so a relaxed hand always
+  releases: `min(…, 0.9 r / 1.4)`;
+- if that leaves less than `1.2 c + 0.02`, pinch and release were too alike to separate. The
+  step is repeated with the notice "Pinch and open looked too alike…";
+- clamp to the slider's range, 0.15–0.5.
+
+In the synthetic browser run, _c_ = 0.11 and _r_ = 0.97 gave 0.40 (shown as 0.40 in the summary;
+the default is 0.35).
+
+**Drawing region.** The traced fingertip positions are reduced to their 5th–95th percentile box,
+so a stray sample does not stretch it. The region (§7, which keeps the viewport's aspect ratio)
+is the largest one that fits in that box, centred on it. A trace narrower than 12% of the image
+in both directions is rejected ("That area was small…") and the step repeats.
+
+Nothing changes until **Save calibration** on the summary, which applies the drawing hand, the
+pinch threshold and the region through the same session methods as the settings controls, and
+stores when it was done. Skipped steps keep the current values. While the wizard is open the
+canvas ignores hand input. It is offered once, the first time the camera goes live, and can be
+repeated from Settings → Calibration or the Gestures section.
+
+**Verification.** `src/calibration/calibrationRun.test.ts` walks synthetic frames through every
+step, the retries and skipping; `src/app/App.settings.test.tsx` and `App.gestures.test.tsx`
+check the dialog, the camera errors and that a calibration pinch never draws. In Chromium, a
+synthetic 17.5 s landmark recording played through the real tracking pipeline completed steps
+1–5 and produced the summary above; the cursor test and the camera view were seen with
+Chromium's fake camera (a test pattern without hands). **It has not been tried with a real hand
+in front of a webcam**, so whether 700 ms holds and the measured thresholds suit real hands is
+unverified.
+
+## 13. Limitations and what is not yet verified
 
 - **No physical-camera verification of the gesture engine yet.** The thresholds come from five
   real MediaPipe fixtures (§2) and synthetic hands. None of the fixtures is a real _pinch_. The
@@ -449,7 +518,7 @@ transform and the second hand's adjustment.
 - **Lighting, skin tones, gloves, motion blur and hands at the image edge** are untested
   beyond the fixtures. The tracker's own limits apply (see `docs/hand-tracking.md`).
 
-## 13. Tests
+## 14. Tests
 
 | What                                                                                                                                                                                                                                                                                                                                                             | Where                                                      |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -463,6 +532,7 @@ transform and the second hand's adjustment.
 | Session: control published per frame, enable/disable, threshold, **two hands crossing**, dominant hand and hand-over, centre on hand                                                                                                                                                                                                                             | `src/tracking/handTrackingSession.gestures.test.ts`        |
 | Canvas: pinch draws (back-dated, densified), release hook dropped, erase (both modes), fist pans, loss splits strokes, re-arm, stop mid-stroke, shape tool, mouse lock; two-hand transform pins the pinches, grace cancel, **hands crossing**, brush size, menu by hand, fresh pinch after choosing, dismiss on hand loss, clear confirm/cancel/nothing to clear | `src/input/handInput.test.ts`                              |
 | 3D: pinch draws on the plane at the chosen depth, mirrored mapping, tube width, other-hand depth, fist orbit, two-hand zoom, two-finger erase, turntable stop                                                                                                                                                                                                    | `src/spatial/spatialHands.test.ts`                         |
+| Calibration: walkthrough with measurements, too-alike and small-trace retries, skip all, second hand, threshold and region helpers                                                                                                                                                                                                                               | `src/calibration/calibrationRun.test.ts`                   |
 | UI: pinch draws through the whole app, Gestures panel (incl. drawing hand, rotation, menu hold), guide, hand cards, menu (open by palm, mouse choice, submenu, Escape), clear prompt (cancel, clear)                                                                                                                                                             | `src/app/App.gestures.test.tsx`                            |
 
 The scripted sequences (`src/test/gestureFixtures.ts`) move synthetic hands through poses at

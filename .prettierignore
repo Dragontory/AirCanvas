@@ -8,3 +8,6 @@ src/test/fixtures/**/*.json
 
 # Generated benchmark tables (checked against the code by the test suite)
 docs/benchmarks/
+
+# The bundled example drawing (written by `npm run example`, checked by the test suite)
+public/examples/

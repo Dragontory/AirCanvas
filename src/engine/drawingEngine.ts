@@ -20,6 +20,7 @@ import {
   strokeBounds,
 } from './geometry';
 import { CommandHistory, DEFAULT_HISTORY_LIMIT } from './history';
+import { TimelineRecorder, type Timeline } from './timeline';
 import { createId } from './ids';
 import { isDegenerateShape, ShapeBuilder, shapeOutline } from './shapes';
 import { DEFAULT_MIN_POINT_DISTANCE, StrokeBuilder } from './strokeBuilder';
@@ -82,6 +83,8 @@ export interface DrawingEngineOptions {
   readonly createId?: () => string;
   readonly minPointDistance?: number;
   readonly historyLimit?: number;
+  /** Wall clock for the edit timeline (defaults to `Date.now`). */
+  readonly now?: () => number;
 }
 
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
@@ -100,8 +103,12 @@ const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 export class DrawingEngine {
   readonly document = new DrawingDocument();
   readonly history: CommandHistory;
+  /** Every change to the document, with times and causes, for replay (`engine/timeline.ts`). */
+  readonly timeline: TimelineRecorder;
 
   private active: StrokeBuilder | ShapeBuilder | null = null;
+  /** A stroke shown as if being drawn, without a builder (replay). */
+  private preview: ActiveStroke | null = null;
   private selected: ReadonlySet<string> = EMPTY_SELECTION;
   private transientEdit: TransientEdit | null = null;
   private suppression = 0;
@@ -123,6 +130,11 @@ export class DrawingEngine {
     this.generateId = options.createId ?? createId;
     this.minPointDistance = options.minPointDistance ?? DEFAULT_MIN_POINT_DISTANCE;
     this.history = new CommandHistory(this.document, options.historyLimit ?? DEFAULT_HISTORY_LIMIT);
+    this.timeline = new TimelineRecorder(
+      this.document,
+      options.now === undefined ? {} : { now: options.now },
+    );
+    this.history.setRunObserver(this.timeline);
     this.snapshot = this.computeSnapshot();
     this.document.subscribe(this.handleDocumentChange);
     this.history.subscribe(() => {
@@ -135,7 +147,19 @@ export class DrawingEngine {
   // ---------------------------------------------------------------------------------------------
 
   get activeStroke(): ActiveStroke | null {
-    return this.active;
+    return this.active ?? this.preview;
+  }
+
+  /**
+   * Shows `stroke` as the stroke being drawn on the active layer, without recording anything
+   * (replay draws strokes sample by sample this way). Null removes it.
+   */
+  setPreviewStroke(stroke: ActiveStroke | null): void {
+    if (stroke === this.preview) {
+      return;
+    }
+    this.preview = stroke;
+    this.emitLive();
   }
 
   get isDrawing(): boolean {
@@ -458,14 +482,22 @@ export class DrawingEngine {
 
   /**
    * Replaces the document (opening a project). The undo history is forgotten: undoing past a
-   * load would mix two drawings.
+   * load would mix two drawings. The edit timeline continues `timeline` when given (a drawing
+   * saved with one), otherwise it starts again from `contents`.
    */
-  loadContents(contents: DocumentContents, activeLayerId?: string): void {
+  loadContents(contents: DocumentContents, activeLayerId?: string, timeline?: Timeline): void {
     this.batched(() => {
       this.cancelStroke();
       this.cancelTransient();
       this.selected = EMPTY_SELECTION;
-      this.document.replaceContents(contents);
+      this.timeline.suspend(() => {
+        this.document.replaceContents(contents);
+      });
+      if (timeline === undefined) {
+        this.timeline.reset({ layers: this.document.layers, strokes: this.document.strokes });
+      } else {
+        this.timeline.load(timeline, this.contents);
+      }
       const active =
         activeLayerId !== undefined && this.document.getLayer(activeLayerId) !== undefined
           ? activeLayerId
@@ -794,7 +826,17 @@ export class DrawingEngine {
         if (id === this.strokeLayerId) {
           this.endStroke();
         }
-        this.document.updateLayer({ ...layer, ...change });
+        const label =
+          change.visible !== undefined && change.visible !== layer.visible
+            ? change.visible
+              ? 'Show layer'
+              : 'Hide layer'
+            : change.locked === true
+              ? 'Lock layer'
+              : 'Unlock layer';
+        this.timeline.record({ kind: 'do', label }, () => {
+          this.document.updateLayer({ ...layer, ...change });
+        });
       });
     }
     return true;

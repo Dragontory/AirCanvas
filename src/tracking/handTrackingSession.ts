@@ -54,6 +54,19 @@ import {
 
 export type TrackingSource = 'camera' | 'playback';
 
+/**
+ * How readily the tracker accepts a hand: its minimum detection, presence and tracking
+ * confidences. Higher sensitivity finds hands in poor light or at steep angles, but may track
+ * things that are not hands and lose fewer frames to noise rejection.
+ */
+export type TrackingSensitivity = 'low' | 'medium' | 'high';
+
+export const SENSITIVITY_CONFIDENCE: Readonly<Record<TrackingSensitivity, number>> = {
+  low: 0.7,
+  medium: 0.5,
+  high: 0.3,
+};
+
 export interface TrackingPreferences {
   /** null = the browser's default camera. */
   readonly deviceId: string | null;
@@ -62,6 +75,9 @@ export interface TrackingPreferences {
   readonly maxHands: 1 | 2;
   /** Show the preview as a mirror (natural for a front camera). Tracking data is unaffected. */
   readonly mirror: boolean;
+  readonly sensitivity: TrackingSensitivity;
+  /** Draw the tracked hand skeleton over the camera preview. */
+  readonly showLandmarks: boolean;
   readonly showLandmarkIds: boolean;
   /** Filter applied to each hand's cursor (index fingertip). */
   readonly smoothing: SmoothingSettings;
@@ -76,6 +92,8 @@ export const DEFAULT_TRACKING_PREFERENCES: TrackingPreferences = {
   delegate: 'auto',
   maxHands: 2,
   mirror: true,
+  sensitivity: 'medium',
+  showLandmarks: true,
   showLandmarkIds: false,
   smoothing: DEFAULT_SMOOTHING,
   showCursorTrails: true,
@@ -350,8 +368,47 @@ export class HandTrackingSession {
     this.updatePreferences({ mirror });
   }
 
+  setShowLandmarks(showLandmarks: boolean): void {
+    this.updatePreferences({ showLandmarks });
+  }
+
   setShowLandmarkIds(showLandmarkIds: boolean): void {
     this.updatePreferences({ showLandmarkIds });
+  }
+
+  setSensitivity(sensitivity: TrackingSensitivity): void {
+    this.updatePreferences({ sensitivity });
+    this.tracker.setOptions(this.trackerOptions());
+  }
+
+  /**
+   * Replaces all preferences at once (settings restored from a previous session). Applied like
+   * the individual setters: the filter, gestures and tracker options take effect immediately, and
+   * a running camera restarts if the device or resolution changed.
+   */
+  restorePreferences(preferences: TrackingPreferences): void {
+    const previous = this.state.preferences;
+    this.store.setState({ preferences });
+    this.cursors.setSettings(preferences.smoothing);
+    this.coordinator.setConfig(coordinatorConfig(preferences.gestures));
+    if (preferences.gestures.enabled !== previous.gestures.enabled) {
+      this.resetControl();
+    }
+    if (
+      preferences.sensitivity !== previous.sensitivity ||
+      preferences.maxHands !== previous.maxHands
+    ) {
+      this.tracker.setOptions(this.trackerOptions());
+    }
+    if (preferences.delegate !== previous.delegate && this.state.tracker.status !== 'idle') {
+      this.startTracker();
+    }
+    if (
+      preferences.deviceId !== previous.deviceId ||
+      preferences.resolution !== previous.resolution
+    ) {
+      this.restartCameraIfActive();
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -534,7 +591,15 @@ export class HandTrackingSession {
   }
 
   private trackerOptions(): TrackerOptions {
-    return { ...DEFAULT_TRACKER_OPTIONS, numHands: this.state.preferences.maxHands };
+    const { maxHands, sensitivity } = this.state.preferences;
+    const confidence = SENSITIVITY_CONFIDENCE[sensitivity];
+    return {
+      ...DEFAULT_TRACKER_OPTIONS,
+      numHands: maxHands,
+      minHandDetectionConfidence: confidence,
+      minHandPresenceConfidence: confidence,
+      minTrackingConfidence: confidence,
+    };
   }
 
   private ensureTracker(): void {

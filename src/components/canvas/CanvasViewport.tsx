@@ -308,7 +308,9 @@ export function CanvasViewport() {
     const stopFrames = tracking.frame.subscribe((frame) => {
       const trackingState = tracking.store.getState();
       const { mirror, gestures } = trackingState.preferences;
-      hands.update(frame, {
+      // Calibration uses the hands for itself: they do not draw meanwhile.
+      const calibrating = useEditorStore.getState().openDialog === 'calibration';
+      hands.update(calibrating ? null : frame, {
         mirror,
         region: gestures.region,
         twoHandRotation: gestures.twoHandRotation,

@@ -14,6 +14,7 @@
     "setup:model": "node scripts/setup-model.mjs",
     "bench:filters": "node scripts/bench-filters.mjs",
     "bench:shapes": "node scripts/bench-shapes.mjs",
+    "example": "node scripts/make-example.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "format": "prettier --write .",

@@ -19,6 +19,8 @@ export interface HandOverlayOptions {
   readonly pixelRatio: number;
   /** Mirror horizontally, to line up with a mirrored preview. */
   readonly mirror: boolean;
+  /** Draw the hand skeletons (landmarks and bones). Default true. */
+  readonly showLandmarks?: boolean;
   readonly showLandmarkIds: boolean;
   /** Draw each hand's raw and filtered cursor path (developer overlay). */
   readonly showCursorTrails: boolean;
@@ -240,8 +242,10 @@ export function drawHandOverlay(
   if (options.region !== undefined && options.region !== null) {
     drawRegion(context, options.region, options);
   }
-  for (const hand of frame.hands) {
-    drawHand(context, hand, gestureFor(hand, frame), options);
+  if (options.showLandmarks !== false) {
+    for (const hand of frame.hands) {
+      drawHand(context, hand, gestureFor(hand, frame), options);
+    }
   }
   if (options.showCursorTrails) {
     for (const hand of frame.hands) {

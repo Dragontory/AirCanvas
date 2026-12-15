@@ -407,7 +407,7 @@ describe('project format', () => {
       expect(project.strokes.map((stroke) => stroke.id)).toEqual(['a', 'b', 'c', 'd']);
       // Saving again writes the current version.
       expect(JSON.parse(serializeProject(project))).toMatchObject({ version: PROJECT_VERSION });
-      expect(PROJECT_VERSION).toBe(3);
+      expect(PROJECT_VERSION).toBe(4);
     });
 
     it('opens version 2 files (no 3D scene) with an empty scene and the default camera', () => {

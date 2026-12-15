@@ -5,6 +5,7 @@ import { MODEL_INFO } from '../../tracking/assets';
 import type { TrackerState } from '../../tracking/trackerClient';
 import { Field } from '../inspector/Field';
 import { InspectorSection } from '../inspector/InspectorSection';
+import { SENSITIVITY_HINT, SensitivityControl } from '../settings/settingControls';
 import { Button } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { formatMs } from './format';
@@ -91,6 +92,10 @@ export function TrackerSection() {
           }}
         />
       </Field>
+      <Field label="Sensitivity">
+        <SensitivityControl />
+      </Field>
+      <p className="mt-1 text-[10px] leading-snug text-ink-3">{SENSITIVITY_HINT}</p>
 
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
         <InfoRow term="Model">

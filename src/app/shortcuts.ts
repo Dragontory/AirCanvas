@@ -29,7 +29,9 @@ export type ShortcutAction =
   | { readonly type: 'toggle-gesture-guide' }
   | { readonly type: 'save' }
   | { readonly type: 'show-projects' }
-  | { readonly type: 'show-export' };
+  | { readonly type: 'show-export' }
+  | { readonly type: 'show-replay' }
+  | { readonly type: 'show-settings' };
 
 /**
  * A key combination. `key` is compared case-insensitively against `KeyboardEvent.key`.
@@ -137,6 +139,20 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     action: { type: 'show-export' },
     chords: [{ key: 'e', mod: true, shift: true }],
     description: 'Export PNG, SVG or project file',
+    group: 'File',
+  },
+  {
+    id: 'show-replay',
+    action: { type: 'show-replay' },
+    chords: [{ key: 'r', shift: true }],
+    description: 'Replay how the drawing was made (2D)',
+    group: 'File',
+  },
+  {
+    id: 'show-settings',
+    action: { type: 'show-settings' },
+    chords: [{ key: ',', mod: true }],
+    description: 'Settings',
     group: 'File',
   },
   toolBinding('select', 'v', 'Select'),
@@ -385,6 +401,22 @@ export function chordMatches(chord: KeyChord, input: KeyInput): boolean {
     return false;
   }
   return chord.anyShift === true || input.shiftKey === (chord.shift ?? false);
+}
+
+/**
+ * Whether a key press is a character-key shortcut in the sense of WCAG 2.1.4: a letter, digit,
+ * punctuation or symbol (Shift allowed) without Ctrl, ⌘ or Alt. These can be switched off in
+ * Settings; Space, arrows, Delete, Escape and modified shortcuts always work.
+ */
+export function isCharacterKey(input: KeyInput): boolean {
+  return (
+    !input.ctrlKey && !input.metaKey && !input.altKey && input.key.length === 1 && input.key !== ' '
+  );
+}
+
+/** Whether a chord is a character-key shortcut (see {@link isCharacterKey}). */
+export function isCharacterChord(chord: KeyChord): boolean {
+  return chord.mod !== true && chord.key.length === 1 && chord.key !== ' ';
 }
 
 /** Resolves a key event to an action, or `null` if it is not a shortcut. */

@@ -19,6 +19,7 @@ import { spatialStore as globalSpatialStore, type SpatialViewStore } from '../sp
 import { renderSpatialThumbnail } from '../spatial/spatialThumbnail';
 import type { OrbitView } from '../spatial/orbitView';
 import type { SpatialStroke } from '../spatial/types';
+import { exampleUrl } from './example';
 import { renderThumbnail } from './exportRaster';
 import type { ExportScene } from './exportScene';
 import {
@@ -343,7 +344,10 @@ export class ProjectManager {
    * Reads a project file and opens it as a new project (the original file is not linked).
    * Problems are reported through `notice`. Returns false if the file was rejected.
    */
-  async importFile(file: Blob & { readonly name?: string }): Promise<boolean> {
+  async importFile(
+    file: Blob & { readonly name?: string },
+    hints: readonly string[] = [],
+  ): Promise<boolean> {
     const label = file.name ?? 'the file';
     if (file.size > PROJECT_LIMITS.maxFileBytes) {
       this.notify('error', `Could not import ${label}`, [
@@ -364,8 +368,29 @@ export class ProjectManager {
     this.view.getState().fitTo(this.engine.visibleBounds());
     this.revision += 1;
     await this.save({ forceThumbnail: true });
-    this.notify('info', `Imported “${project.name}”`, []);
+    this.notify('info', `Imported “${project.name}”`, [...(project.notes ?? []), ...hints]);
     return true;
+  }
+
+  /**
+   * Opens a copy of the bundled example drawing (fetched from the app's own files, so it works
+   * offline once the app is loaded). Returns false if it could not be loaded.
+   */
+  async openExample(fetchFile: typeof fetch = fetch): Promise<boolean> {
+    let blob: Blob;
+    try {
+      const response = await fetchFile(exampleUrl());
+      if (!response.ok) {
+        throw new Error(`the app server answered ${response.status} ${response.statusText}`);
+      }
+      blob = await response.blob();
+    } catch (error) {
+      this.notify('error', 'Could not open the example drawing', [errorMessage(error)]);
+      return false;
+    }
+    return this.importFile(Object.assign(blob, { name: 'the example drawing' }), [
+      'Watch how it was drawn with Replay drawing in the top bar (Shift+R).',
+    ]);
   }
 
   /** Deletes a stored project. Deleting the open one starts a new, empty drawing. */
@@ -425,6 +450,7 @@ export class ProjectManager {
         depth: this.spatialView.getState().depth,
         strokes: this.spatial.strokes,
       },
+      timeline: this.engine.timeline.timeline,
     };
   }
 
@@ -498,7 +524,9 @@ export class ProjectManager {
     }
     this.apply(project, id, true);
     storage.setLastOpened(id);
-    if (restoring) {
+    if (project.notes !== undefined && project.notes.length > 0) {
+      this.notify('info', `Opened “${project.name}”`, project.notes);
+    } else if (restoring) {
       this.notify('info', `Restored “${project.name}”`, [
         'Your drawing is kept in this browser and saved automatically.',
       ]);
@@ -513,6 +541,7 @@ export class ProjectManager {
       this.engine.loadContents(
         { layers: project.layers, strokes: project.strokes },
         project.activeLayerId,
+        project.timeline,
       );
       this.editor.setState({
         drawingName: project.name,

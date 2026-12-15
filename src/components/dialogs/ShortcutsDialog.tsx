@@ -1,17 +1,25 @@
 import { X } from 'lucide-react';
 import { Fragment } from 'react';
 import { isApplePlatform } from '../../app/platform';
-import { formatChord, SHORTCUT_BINDINGS, type ShortcutGroup } from '../../app/shortcuts';
+import {
+  formatChord,
+  isCharacterChord,
+  SHORTCUT_BINDINGS,
+  type ShortcutGroup,
+} from '../../app/shortcuts';
+import { useSettingsStore } from '../../settings/settingsStore';
 import { useEditorStore } from '../../state/editorStore';
 import { IconButton } from '../ui/IconButton';
 import { Kbd } from '../ui/Kbd';
 import { Modal } from '../ui/Modal';
+import { cx } from '../../utils/cx';
 
 const GROUPS: readonly ShortcutGroup[] = ['File', 'Tools', 'Edit', 'View', 'Camera', '3D'];
 
 export function ShortcutsDialog() {
   const closeDialog = useEditorStore((state) => state.closeDialog);
   const apple = isApplePlatform();
+  const characterKeys = useSettingsStore((state) => state.characterKeyShortcuts);
 
   return (
     <Modal titleId="shortcuts-title" onClose={closeDialog} className="w-[440px] max-w-full">
@@ -22,6 +30,12 @@ export function ShortcutsDialog() {
         <IconButton icon={X} label="Close" size="sm" onClick={closeDialog} />
       </div>
       <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
+        {!characterKeys && (
+          <p className="mb-4 rounded-lg bg-raised px-3 py-2 text-[12px] leading-snug text-ink-2">
+            Single-key shortcuts are off, so the struck-through keys do nothing. Turn them on in
+            Settings → Keyboard.
+          </p>
+        )}
         {GROUPS.map((group) => (
           <section key={group} className="mb-4 last:mb-0">
             <h3 className="mb-2 text-[11px] font-semibold tracking-[0.06em] text-ink-3 uppercase">
@@ -33,7 +47,13 @@ export function ShortcutsDialog() {
                   <dt className="text-ink-2">{binding.description}</dt>
                   <dd className="flex items-center justify-end gap-1.5">
                     {binding.chords.map((chord, index) => (
-                      <span key={index} className="flex items-center gap-1">
+                      <span
+                        key={index}
+                        className={cx(
+                          'flex items-center gap-1',
+                          !characterKeys && isCharacterChord(chord) && 'line-through opacity-50',
+                        )}
+                      >
                         {index > 0 && <span className="text-[11px] text-ink-3">or</span>}
                         {formatChord(chord, apple).map((part) => (
                           <Kbd key={part}>{part}</Kbd>

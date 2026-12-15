@@ -9,6 +9,7 @@ import {
   PINCH_THRESHOLD_RANGE,
 } from '../../gestures/settings';
 import type { Handedness } from '../../hands/landmarks';
+import { useEditorStore } from '../../state/editorStore';
 import { InspectorSection } from '../inspector/InspectorSection';
 import { Field } from '../inspector/Field';
 import { Button } from '../ui/Button';
@@ -79,11 +80,20 @@ export function GesturesSection() {
   const session = useTrackingSession();
   const gestures = useTrackingState((state) => state.preferences.gestures);
   const source = useTrackingState((state) => state.source);
+  const showDialog = useEditorStore((state) => state.showDialog);
   const [centreFailed, setCentreFailed] = useState(false);
   const reachPercent = Math.round(gestures.region.reach * 100);
 
   return (
     <InspectorSection title="Gestures">
+      <Button
+        className="mb-2.5 h-7 w-full px-2 text-xs"
+        onClick={() => {
+          showDialog('calibration');
+        }}
+      >
+        Calibrate for my hand…
+      </Button>
       <Switch
         label="Hand control"
         description="Draw, erase and pan with gestures"

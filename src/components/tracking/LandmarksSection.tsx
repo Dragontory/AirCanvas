@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSampled, useTrackingSession, useTrackingState } from '../../app/trackingContext';
 import { LANDMARK_NAMES } from '../../hands/landmarks';
 import { InspectorSection } from '../inspector/InspectorSection';
+import { ShowLandmarksSwitch } from '../settings/settingControls';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
 
@@ -17,6 +18,7 @@ export function LandmarksSection() {
 
   return (
     <InspectorSection title="Landmarks" defaultOpen={false}>
+      <ShowLandmarksSwitch />
       <Switch
         label="Number landmarks in preview"
         checked={showLandmarkIds}

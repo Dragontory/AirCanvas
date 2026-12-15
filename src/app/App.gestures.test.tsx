@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { HandObservation } from '../hands/landmarks';
@@ -48,6 +48,27 @@ describe('hands-free drawing', () => {
   beforeEach(() => {
     resetEditorStore();
     resetViewStore();
+  });
+
+  it('does not draw while the calibration wizard uses the hands', async () => {
+    const context = setup();
+    const { environment, status } = context;
+    await startCamera(context);
+    act(() => {
+      useEditorStore.getState().showDialog('calibration');
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Calibrate hand tracking' });
+    await emitFrames(environment, 6, () => [poseHand('point')]);
+    await emitFrames(environment, 15, (index) => [
+      poseHand('pinch', { wrist: { x: 0.56 - index * 0.008, y: 0.8 } }),
+    ]);
+    await emitFrames(environment, 30, () => [poseHand('point', { wrist: { x: 0.44, y: 0.8 } })]);
+    // The wizard saw the hand: the camera-position step completed and the next one began…
+    expect(
+      await within(dialog).findByRole('heading', { name: 'Show an open hand' }),
+    ).toBeInTheDocument();
+    // …and the canvas did not draw.
+    expect(within(status).getByText('0 strokes')).toBeInTheDocument();
   });
 
   it('draws a stroke with a pinch and shows the gesture state in the status bar', async () => {

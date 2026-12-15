@@ -2,12 +2,14 @@ import {
   Download,
   FolderOpen,
   Hand,
+  History,
   Keyboard,
   Maximize2,
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
   Redo2,
+  Settings,
   Undo2,
   Video,
   VideoOff,
@@ -69,6 +71,7 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
   const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const toggleInspector = useEditorStore((state) => state.toggleInspector);
   const showDialog = useEditorStore((state) => state.showDialog);
+  const spatialMode = useEditorStore((state) => state.mode === '3d');
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2">
@@ -107,6 +110,16 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
         onClick={redo}
       />
 
+      {!spatialMode && (
+        <IconButton
+          icon={History}
+          label="Replay drawing"
+          shortcut={shortcutLabel('show-replay', apple)}
+          onClick={() => {
+            showDialog('replay');
+          }}
+        />
+      )}
       <IconButton
         icon={Download}
         label="Export"
@@ -120,6 +133,14 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
 
       <CameraButton />
       <GestureGuideButton />
+      <IconButton
+        icon={Settings}
+        label="Settings"
+        shortcut={shortcutLabel('show-settings', apple)}
+        onClick={() => {
+          showDialog('settings');
+        }}
+      />
       <IconButton
         icon={Keyboard}
         label="Keyboard shortcuts"

@@ -69,6 +69,7 @@ function interactionRegionOf(frame: AnalyzedFrame, region: RegionSettings): Norm
 /** Draws the skeleton overlay whenever a new analysed frame arrives (coalesced to rAF). */
 function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
   const session = useTrackingSession();
+  const showLandmarks = useTrackingState((state) => state.preferences.showLandmarks);
   const showLandmarkIds = useTrackingState((state) => state.preferences.showLandmarkIds);
   const showCursorTrails = useTrackingState((state) => state.preferences.showCursorTrails);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -91,6 +92,7 @@ function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
         height: size.height,
         pixelRatio,
         mirror,
+        showLandmarks,
         showLandmarkIds,
         showCursorTrails,
         region:
@@ -109,7 +111,7 @@ function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
         cancelAnimationFrame(handle);
       }
     };
-  }, [session, size.width, size.height, mirror, showLandmarkIds, showCursorTrails]);
+  }, [session, size.width, size.height, mirror, showLandmarks, showLandmarkIds, showCursorTrails]);
 
   return (
     <canvas
@@ -120,7 +122,7 @@ function HandOverlayCanvas({ size, mirror }: { size: Size; mirror: boolean }) {
   );
 }
 
-function CameraVideo({ stream, mirror }: { stream: MediaStream; mirror: boolean }) {
+export function CameraVideo({ stream, mirror }: { stream: MediaStream; mirror: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const video = videoRef.current;

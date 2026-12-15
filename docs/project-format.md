@@ -9,21 +9,21 @@ Code: `src/project/`.
 - **Never lose work.** The open drawing is saved automatically in the browser, and a reload or a
   crash reopens it.
 - **Everything needed to rebuild the artwork**, and nothing else: layers, strokes with their
-  timestamps, canvas settings and the view. The undo history and tool preferences are not part of a
-  drawing.
+  timestamps, canvas settings, the view, and (version 4) the edit timeline that replay plays
+  back. The undo history and tool preferences are not part of a drawing.
 - **One format** for the database and for files, checked the same way on every read, so a damaged
   database record is reported like a damaged file and never crashes the editor.
 - **Readable and editable** JSON that can still be diffed and repaired by hand.
 - **Forward-compatible**: versioned, with a migration path, and tolerant of unknown properties.
 
-## 2. File structure (format version 3)
+## 2. File structure (format version 4)
 
 Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
 
 ```json
 {
   "format": "aircanvas/project",
-  "version": 3,
+  "version": 4,
   "generator": "AirCanvas",
   "name": "Harbour study",
   "createdAt": "2026-12-14T09:58:01.112Z",
@@ -125,7 +125,7 @@ every sample number on its own line, multiplying the size and making the file un
 | Field           | Type / values                                                                                                                                                              | Required | Default                       |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------- |
 | `format`        | `"aircanvas/project"`                                                                                                                                                      | yes      | —                             |
-| `version`       | positive integer; this build reads ≤ 3                                                                                                                                     | yes      | —                             |
+| `version`       | positive integer; this build reads ≤ 4                                                                                                                                     | yes      | —                             |
 | `generator`     | string (informational)                                                                                                                                                     | no       | —                             |
 | `name`          | string; whitespace collapsed, ≤ 80 characters                                                                                                                              | no       | `"Untitled drawing"`          |
 | `createdAt`     | ISO 8601 date                                                                                                                                                              | no       | time of import                |
@@ -136,6 +136,7 @@ every sample number on its own line, multiplying the size and making the file un
 | `layers`        | 1–32 layers, bottom first                                                                                                                                                  | yes      | —                             |
 | `strokes`       | ≤ 200,000 strokes in paint order                                                                                                                                           | yes      | —                             |
 | `spatial`       | the 3D scene (version 3), see [below](#3d-scene)                                                                                                                           | no       | empty scene, default view     |
+| `timeline`      | the edit timeline for replay (version 4), see [below](#edit-timeline-version-4)                                                                                            | no       | none (replay in stroke order) |
 
 **Layer**: `id` (non-empty, unique), `name` (string; empty becomes "Layer N"), `visible` and
 `locked` (booleans), `opacity` ∈ [0, 1].
@@ -174,6 +175,68 @@ not saved on every frame; it is saved when the turntable stops.
 Strokes of all layers share one list, which is also the order in which they were made; within a
 layer it is the paint order (an eraser only affects strokes before it in its own layer).
 
+### Edit timeline (version 4)
+
+`timeline` records how the 2D drawing was made, for replay ([replay.md](replay.md)). It is
+written after `spatial`, with one archived stroke and one event per line:
+
+```json
+"timeline": {
+  "origin": 1797240600530,
+  "start": {"layers":[{"id":"layer-base","name":"Layer 1","visible":true,"locked":false,"opacity":1}],"strokes":[]},
+  "strokes": [
+    {"id":"ex-10","layerId":"layer-ex-6","brush":"pen","color":"#4ea8f5","width":5,"opacity":1,"startedAt":1797240619684,"points":[…]},
+    …
+  ],
+  "events": [
+    {"t":0,"l":"Rename layer","op":"layers","layers":[{"id":"layer-base","name":"Sky","visible":true,"locked":false,"opacity":1}]},
+    {"t":2300,"l":"Draw shape","op":"add","s":"ex-1","i":0},
+    …
+    {"t":20371,"l":"Draw stroke","op":"add","s":0,"i":8},
+    {"t":20908,"c":"undo","l":"Draw stroke","op":"remove","ids":["ex-10"]},
+    …
+    {"t":79921,"l":"Move","op":"move","ids":["ex-16","ex-17","ex-18","ex-19"],"dx":-90,"dy":10},
+    …
+  ]
+}
+```
+
+(Excerpt of the bundled example drawing, `public/examples/harbour-at-dusk.aircanvas.json`.
+Stroke `ex-10` was drawn and undone, so it is in the archive and referenced as `0`.)
+
+- `origin`: the wall-clock time (epoch milliseconds) of the first event. Event times `t` are
+  whole milliseconds after it.
+- `start`: the drawing when recording began: its layers and its strokes as references. It is
+  empty for a drawing made in version 4, and holds the strokes that existed when a drawing from
+  an older version was first opened.
+- `strokes`: the **archive**, holding only stroke versions that are no longer in the drawing
+  (erased, undone, moved since, or replaced by a shape), in the same form as `strokes` above.
+- `events`: `t`, `l` (the edit's label, shown as the replay caption), `c` (`"undo"` or
+  `"redo"`, absent for an ordinary edit), `op` and its data:
+
+| `op`      | Data                                                          | Meaning                                                             |
+| --------- | ------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `add`     | `s` stroke reference, `i` index in the paint order            | a stroke drawn, or put back by undo/redo                            |
+| `restore` | `s` list of stroke references, `i` list of indices            | strokes put back at their positions (an undone deletion)            |
+| `remove`  | `ids`                                                         | strokes erased, deleted, cleared or undone                          |
+| `move`    | `ids`, `dx`, `dy` (world units, rounded to 1/100)             | strokes moved                                                       |
+| `replace` | `s` list of stroke references                                 | new versions of strokes with the same ids (shape convert)           |
+| `layers`  | `layers`, the complete new layer list (same form as `layers`) | any layer change: add, delete, reorder, rename, hide, lock, opacity |
+
+A **stroke reference** is a string, the id of a stroke in the drawing's `strokes` (when the event
+refers to that exact version), or a number, an index into the timeline's `strokes` archive. So
+no stroke is stored twice: in the example drawing the timeline adds 6 archived strokes and 29
+one-line events to 18 strokes.
+
+**Reading.** The timeline is auxiliary: a problem in it never stops the drawing from opening.
+It is parsed with the same stroke and layer checks as the drawing, counted towards the same
+limits (the archive shares the 10,000,000-sample budget), then **replayed and compared with the
+drawing** (same layers, same strokes in the same order, coordinates within 0.5 world units). If
+anything is wrong, or the result differs (for example after hand-editing `strokes` without the
+timeline), the timeline is dropped and the open or import notice says: "The drawing's edit
+history could not be used (…). Replay shows its strokes in the order they were drawn." Recording
+then starts afresh from the drawing as opened.
+
 ## 3. Encoding decisions
 
 - **Flat sample arrays.** `{"x":…,"y":…,"t":…,"pressure":…}` objects repeat four keys per sample;
@@ -205,7 +268,7 @@ strokes[0].brush: unsupported brush "spray" (expected pen, pencil, marker, highl
 - Clear messages for common mistakes: a file that is not JSON (with the parser's position), JSON
   that is not a project (its `format` is quoted), a hand-tracking recording opened by mistake
   ("Open it from Hand tracking → Playback"), and a file from a **newer** version ("saved by a newer
-  version of AirCanvas (format version 4). This version can open format 3 and older").
+  version of AirCanvas (format version 5). This version can open format 4 and older").
 - **Limits** keep a hostile or damaged file from exhausting memory: 200 MB per file, 200,000
   strokes, 10,000,000 samples, 32 layers.
 - **Unknown properties are ignored**, so a file from a newer version that only adds optional data
@@ -224,10 +287,12 @@ tested with injected migrations (sequence, no-op for current data, missing step)
 | 1       | First published format (iteration 7)                              | —                                                                                          |
 | 2       | `polygon` shapes; `canvas.mode` (`canvas` or `ar`) (iteration 8)  | none needed: version 1 files are valid version 2 files; a missing `mode` reads as `canvas` |
 | 3       | `spatial` (the 3D scene); `canvas.mode` may be `3d` (iteration 9) | none needed: a version 2 file has no `spatial` and opens with an empty 3D scene            |
+| 4       | `timeline` (the edit timeline for replay) (iteration 10)          | none needed: a version 3 file has no timeline; replay shows its strokes in drawing order   |
 
 A version 1 build refuses version 2 files with the "newer version" message rather than dropping
-polygon strokes, and a version 2 build refuses version 3 files rather than dropping the 3D
-scene. Saving always writes the current version. Rules for future changes:
+polygon strokes, a version 2 build refuses version 3 files rather than dropping the 3D scene,
+and a version 3 build refuses version 4 files rather than dropping the edit timeline (which a
+version 3 build would not write back). Saving always writes the current version. Rules for future changes:
 
 1. Bump `PROJECT_VERSION` and add the migration from the previous version.
 2. Keep every old migration: a v1 file must open in any later version.
@@ -272,8 +337,11 @@ Listing recent drawings reads only `summaries`. The id of the drawing to reopen 
 ### Not saved
 
 - The undo history (it belongs to the editing session; opening a drawing starts a fresh history).
+  The edit timeline _is_ saved, so replay still shows undone steps, but they cannot be undone
+  again after reopening.
 - Tool settings and colours (preferences, not artwork).
-- Smart shapes settings, AR video opacity and the skeleton switch (session settings).
+- Smart shapes settings, AR video opacity and the skeleton switch: they are app settings, kept
+  separately in `localStorage` (`aircanvas:settings`, see [architecture.md](architecture.md#5-state-ownership)).
 - A frozen AR camera image (privacy: camera images are never stored; see
   [ar-mode.md](ar-mode.md#4-freeze-and-resume)).
 
@@ -327,6 +395,7 @@ size and says when it was reduced.
 | Area                 | File                                                                 | What is covered                                                                                                                                                         |
 | -------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Format               | `src/project/projectFormat.test.ts`                                  | round trips (incl. polygons and AR mode), idempotent rounding, shapes, 5,000-stroke history, defaults, invalid files and modes, version 1 files, migrations, file names |
+| Edit timeline        | `src/project/timelineFormat.test.ts`, `src/engine/timeline.test.ts`  | round trip with causes and times, each stroke stored once, damaged or mismatched timelines dropped with a note, version 3 files, random sessions                        |
 | Storage and autosave | `src/project/projectManager.test.ts`                                 | debounce and maximum wait, in-flight edits, failures and retry, recovery, damaged records, new/open/delete, import/export                                               |
 | Export               | `src/project/export.test.ts`                                         | bounds, raster limits, background, SVG structure, Béziers, arcs, masks, escaping                                                                                        |
 | Layers in the engine | `src/engine/drawingEngine.layers.test.ts`, `document.layers.test.ts` | commands, undo, locking, hiding, clearing, loading                                                                                                                      |

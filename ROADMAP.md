@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **9 of 11 — complete**, awaiting review                            |
-| Next iteration     | 10 — Replay and timelapse, settings, calibration                   |
-| Approx. completion | ~82%                                                               |
+| Current iteration  | **10 of 11 — complete**, awaiting review                           |
+| Next iteration     | 11 — Performance instrumentation, Python lab, release              |
+| Approx. completion | ~91%                                                               |
 | Last updated       | 2026-12-14                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -35,8 +35,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 7   | Layers, projects, persistence and export         | ✅ Complete |
 | 8   | AR drawing mode and smart shape recognition      | ✅ Complete |
 | 9   | Spatial (3D) drawing mode                        | ✅ Complete |
-| 10  | Replay and timelapse, settings, calibration      | ⏳ Next     |
-| 11  | Performance instrumentation, Python lab, release | Planned     |
+| 10  | Replay and timelapse, settings, calibration      | ✅ Complete |
+| 11  | Performance instrumentation, Python lab, release | ⏳ Next     |
 
 ---
 
@@ -346,14 +346,58 @@ in several Zustand stores (editor, tracking, gestures, spatial view) and are **n
 (only the last opened drawing's id is kept, in `localStorage`); a settings dialog should gather
 and persist them rather than duplicate them.
 
-## 10. Replay and timelapse, settings, calibration
+## 10. Replay and timelapse, settings, calibration ✅
 
-- [ ] Replay engine from the event history: play/pause, scrub, speed, skip idle, cursor, progress
-- [ ] Timelapse video export (MediaRecorder); replay never mutates the project
-- [ ] Bundled example drawing
-- [ ] Settings dialog (persisted): camera, resolution, mirror, handedness, sensitivity, thresholds,
-      smoothing, hold duration, region, landmark visibility, performance overlay, shortcuts
-- [ ] Calibration wizard (skippable, repeatable)
+**Goal:** watch how a drawing was made and share it as a video; make every setting findable,
+remembered and tunable to the user's hand.
+
+- [x] **Edit timeline** recorded by the 2D engine at the document level (`add`, `restore`,
+      `remove`, `move`, `replace`, `layers`) with cause (do/undo/redo + label) and time; strokes
+      referenced, not copied; bounded at 100,000 events
+- [x] Project format **v4** with a `timeline` block: strokes referenced by id or by index into an
+      archive of versions no longer in the drawing; checked against the drawing on every read and
+      dropped with a note if it does not match; v3 files open and replay in drawing order
+- [x] **Replay** player (`Shift+R`, top bar): play/pause, restart, scrubber, 0.5×–16×, **skip
+      idle time** (pauses → 500 ms; otherwise capped at 30 s), cursor, progress, captions for
+      undo/redo, erasing, moves and layer changes; its own `DrawingEngine` with checkpoints
+      every 64 steps; the project is never touched
+- [x] **Timelapse video**: `MediaRecorder` on a hidden canvas's `captureStream(30)`, WebM
+      VP9/VP8 or MP4 by browser support, 720p/1080p, 15 s/30 s/1 min, progress and Cancel; an
+      explanation where unsupported
+- [x] **Bundled example drawing** generated through the real engine (`npm run example`,
+      checked by a test); **Drawings → Open example**
+- [x] **Settings dialog** (`Ctrl+,`, gear): General (theme dark/light/system, performance
+      overlay, reset), Camera & tracking (camera, resolution, mirror, delegate, hands,
+      **sensitivity**, landmark visibility), Hands & gestures (drawing hand, pinch threshold,
+      holds, rotation, region, smoothing), Calibration, Keyboard (**single-key shortcuts** switch,
+      WCAG 2.1.4)
+- [x] **Persisted settings**: one lenient `localStorage` record restored at start, saved 400 ms
+      after a change and on page hide; app, tracking/gesture and editor preferences
+- [x] **Light theme** through token overrides; System follows the OS
+- [x] **Performance overlay** (camera/tracking rate, inference and frame → hands medians,
+      dropped frames; labelled as pipeline timings)
+- [x] **Calibration wizard**: position, open hand, pinch, release, comfortable area, cursor test;
+      every step and the whole wizard skippable, repeatable, offered once; measures handedness,
+      pinch threshold and region, applied only on Save; hand input paused while open; camera
+      errors with Try again
+- [x] Tests: 911 in total (+52)
+- [x] Browser verification (production build, SwiftShader): replay pixels, seeking, idle skip,
+      16×, captions, a recorded WebM decoded frame by frame, settings and theme across reload,
+      calibration from a synthetic recording, the offer with Chromium's fake camera
+      (`docs/testing.md`, iteration 10 log)
+- [x] `docs/replay.md`; format v4 in `docs/project-format.md`; calibration in
+      `docs/gesture-recognition.md`; replay and editing in `docs/drawing-engine.md`
+- [ ] Calibration and the performance overlay with a **physical webcam**: not verified
+- [ ] Timelapse in **Firefox/Safari** (and MP4 output): not tried; WebM files have no seek index
+- [ ] Replay of the **3D scene**: not implemented (2D only)
+
+Hand-off to iteration 11: the performance overlay (`src/components/settings/PerformanceOverlay.tsx`)
+already samples `session.metrics()` (camera/tracking fps, inference and frame → hands medians,
+dropped frames); the developer panel should extend it with render FPS, gesture time and
+stroke/point counts, each with a written definition, and must still not call anything
+end-to-end latency without measuring it. Settings are persisted in `localStorage`
+(`aircanvas:settings`, `src/settings/`), so new options belong in that record. Replay and the
+example drawing give a repeatable workload for rendering benchmarks (`ReplayPlayer.seek`).
 
 ## 11. Performance instrumentation, Python lab, release
 
@@ -368,64 +412,75 @@ and persist them rather than duplicate them.
 
 ## Decision log
 
-| Date       | Decision                                                                 | Rationale (details in `docs/architecture.md`)                                                |
-| ---------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| 2026-12-13 | Hand tracking runs in the browser (MediaPipe Tasks Vision, WASM + WebGL) | No frame transport, one camera owner, AR mode needs video in the browser anyway              |
-| 2026-12-13 | No FastAPI server; Python limited to an optional offline lab             | Avoids infrastructure with no runtime role                                                   |
-| 2026-12-13 | TypeScript 6.0 rather than 7.0                                           | `typescript-eslint` 8.75 supports `typescript <6.1`                                          |
-| 2026-12-13 | Document data in a framework-free engine; UI state in Zustand            | High-frequency input never triggers React renders                                            |
-| 2026-12-13 | Eraser is a vector stroke composited with `destination-out`              | Keeps erasing replayable and undoable without rasterising the document                       |
-| 2026-12-13 | View stored as similarity parameters, not a matrix                       | No accumulated shear/drift; exact inverse; readable zoom and angle                           |
-| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline   | Every stroke tool (select, move, erase, hit test) works on shapes unchanged                  |
-| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)    | Sharp zoom for typical drawings; bounded frame cost for very large ones                      |
-| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset    | Undo/redo stays bit-exact over any number of cycles                                          |
-| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only    | Current Tasks docs: labels refer to the subject's hands for unmirrored input                 |
-| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)        | The library posts usage logs to Google every ~60 s; frames must stay local                   |
-| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin  | Offline, no CDN, runtime always matches the JS package version                               |
-| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident               |
-| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard         | Bounded latency under load; first software-GPU inference measured at ~3 s                    |
-| 2026-12-13 | Auto delegate skips software-rendered WebGL                              | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference                            |
-| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands              | Tests the hand model against genuine MediaPipe output, without storing images                |
-| 2026-12-13 | Timing statistics restart when the tracker restarts                      | Percentiles never mix two inference devices                                                  |
-| 2026-12-13 | One Euro is the default cursor filter (β 20, d_cutoff 1.5 Hz)            | Only filter improving jitter, shape and overshoot at once, at < 8 ms lag (synthetic)         |
-| 2026-12-13 | Filter in image-height units with one speed norm for both axes           | Same behaviour in every direction and at every camera resolution                             |
-| 2026-12-13 | One Euro speed from raw samples, seeded on the first interval            | Estimate-based speed is biased by 1 + lag/Δt; seeding cuts post-dropout error 7.9 → 4.6 px   |
-| 2026-12-13 | Centripetal (α = 0.5) Catmull-Rom with corner detection for hand strokes | Passes through samples, no loops at uneven spacing, sharp corners stay sharp                 |
-| 2026-12-13 | Benchmark results generated into the repo and checked by a test          | Published numbers always match the code; nothing typed in by hand                            |
-| 2026-12-13 | Pinch = press with the current tool; tool sessions shared with the mouse | One implementation per tool; shapes, select and pan work by hand with no extra code          |
-| 2026-12-13 | Pinch also requires the index finger away from the palm (`indexReach`)   | A real fist has a pinch ratio of 0.32: fingertip distance alone reads fists as pinches       |
-| 2026-12-13 | Gesture state machine runs in the tracking session                       | Recordings drive gestures exactly like the camera; tests use the real pipeline               |
-| 2026-12-13 | Interaction region in displayed coordinates with the viewport's aspect   | Mirror-correct mapping that follows the preview; uniform scale keeps circles round           |
-| 2026-12-13 | Uncertain samples held back and dropped on release (≤ 150 ms)            | Removes the release hook without delaying committed ink by more than 150 ms                  |
-| 2026-12-13 | Gesture guide is a floating card, not a dialog                           | A modal would block the canvas and could not be dismissed by hand                            |
-| 2026-12-14 | One gesture machine per hand, combined by a pure coordinator             | Timing and loss handling stay per hand; two-hand rules are testable on features alone        |
-| 2026-12-14 | Gesture meaning set by bindings per mode, latched on every mode change   | The pinch that chooses a menu item, or answers a prompt, can never draw                      |
-| 2026-12-14 | Two-hand view computed from the gesture's start, not per-frame deltas    | No drift; both pinch points stay pinned; resumption re-anchors instead of jumping            |
-| 2026-12-14 | Strokes younger than 300 ms are discarded when the second hand pinches   | Two pinches are never exactly simultaneous; the first one should not leave ink               |
-| 2026-12-14 | Menu items chosen by direction; choice taken at the pinch start          | Small movements reach every item; closing the fingers cannot change the choice               |
-| 2026-12-14 | Clear confirmation is a non-modal card answered by gesture or mouse      | A modal dialog could not be answered by hand; clearing stays undoable                        |
-| 2026-12-14 | Three layer caches (below / active / above) instead of one per layer     | Memory independent of layer count; drawing touches only the active cache                     |
-| 2026-12-14 | Each layer composited in isolation, then drawn with its opacity          | Erasers cut only their own layer; translucent layers do not show their own overlaps          |
-| 2026-12-14 | Visibility and lock are not undoable; name, opacity and order are        | Toggling what you see is not an edit; matches common editors                                 |
-| 2026-12-14 | One JSON format for files and IndexedDB, validated on every read         | A damaged database record is reported like a damaged file, never crashes the editor          |
-| 2026-12-14 | Samples stored as flat arrays rounded to 1/100 unit                      | ~2.5× smaller files; error far below a pixel; re-serialising is lossless                     |
-| 2026-12-14 | Shapes saved as exact descriptors, outline rebuilt on load               | A hand-edited file cannot make a shape's outline disagree with the shape                     |
-| 2026-12-14 | Autosave after 1 s of quiet (max 8 s), not on every stroke               | Bounded loss on a crash without writing during continuous drawing                            |
-| 2026-12-14 | SVG erasers exported as luminance masks over earlier ink                 | Same arithmetic as `destination-out`; later ink stays uncut, as on the canvas                |
-| 2026-12-14 | AR ink is screen-anchored on a fixed 1280-unit frame with a locked view  | Honest without scene tracking; the frame keeps ink aligned with the image at any window size |
-| 2026-12-14 | Camera image is a `<video>` behind a transparent canvas, not drawn in it | No per-frame canvas work for video; ink caches stay valid while the video plays              |
-| 2026-12-14 | Frozen AR stills kept in memory only                                     | Camera images never reach storage; only an explicit composite export writes one              |
-| 2026-12-14 | Shape recognition suggests, never converts, and is off by default        | Ordinary artwork is never changed without the user's say; conversion is undoable             |
-| 2026-12-14 | Polygon vertices kept only if they turn ≥ 25° and keep sides ≥ 12%       | Wobble at small sizes produced extra corners (rectangle → pentagon) in the benchmark         |
-| 2026-12-14 | Recognition benchmark generated into the repo and checked by a test      | Published rates and confusions always match the code; nothing typed by hand                  |
-| 2026-12-14 | New `polygon` shape kind; project format v2 (v1 files open unchanged)    | Triangles and polygons need exact vertices; v1 readers refuse v2 instead of losing shapes    |
-| 2026-12-14 | Thumbs up bound to accept only while a suggestion is shown               | No new mode: drawing gestures keep working, and the gesture has no meaning otherwise         |
-| 2026-12-14 | Dependencies split into a `vendor` chunk                                 | Removes the 500 kB warning; app updates no longer invalidate the cached libraries            |
-| 2026-12-14 | Plain Three.js for 3D, not React Three Fiber                             | One imperative renderer like the 2D one; no per-frame React work; fewer dependencies         |
-| 2026-12-14 | 3D depth chosen with a drawing plane, never read from MediaPipe `z`      | Landmark `z` is wrist-relative, not metric; explicit depth is predictable                    |
-| 2026-12-14 | Depth by wheel, keys, slider and the second hand; no palm-size depth     | Apparent palm size changes with rotation and spread; it would move the plane unasked         |
-| 2026-12-14 | Depth read per sample during a stroke                                    | Lets a stroke go straight into the depth; plane orientation stays fixed for the stroke       |
-| 2026-12-14 | Separate 3D document and history; project format v3                      | 2D engine untouched; v2 readers refuse v3 instead of dropping the 3D scene                   |
-| 2026-12-14 | Three.js lazy-loaded in its own chunks                                   | The 2D studio downloads none of it; no chunk-size warning                                    |
-| 2026-12-14 | A fresh `<canvas>` for every 3D renderer                                 | A WebGL context lost on dispose cannot be reused (blank view under React's double mount)     |
-| 2026-12-14 | GLB at 0.1 m per scene unit                                              | The 20-unit grid becomes 2 m: drawings open at a sensible size in model viewers              |
+| Date       | Decision                                                                  | Rationale (details in `docs/architecture.md`)                                                |
+| ---------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 2026-12-13 | Hand tracking runs in the browser (MediaPipe Tasks Vision, WASM + WebGL)  | No frame transport, one camera owner, AR mode needs video in the browser anyway              |
+| 2026-12-13 | No FastAPI server; Python limited to an optional offline lab              | Avoids infrastructure with no runtime role                                                   |
+| 2026-12-13 | TypeScript 6.0 rather than 7.0                                            | `typescript-eslint` 8.75 supports `typescript <6.1`                                          |
+| 2026-12-13 | Document data in a framework-free engine; UI state in Zustand             | High-frequency input never triggers React renders                                            |
+| 2026-12-13 | Eraser is a vector stroke composited with `destination-out`               | Keeps erasing replayable and undoable without rasterising the document                       |
+| 2026-12-13 | View stored as similarity parameters, not a matrix                        | No accumulated shear/drift; exact inverse; readable zoom and angle                           |
+| 2026-12-13 | Shapes stored as strokes with an exact descriptor plus sampled outline    | Every stroke tool (select, move, erase, hit test) works on shapes unchanged                  |
+| 2026-12-13 | Adaptive cache policy under view changes (6 ms budget, 140 ms settle)     | Sharp zoom for typical drawings; bounded frame cost for very large ones                      |
+| 2026-12-13 | Moves revert to original stroke objects instead of the inverse offset     | Undo/redo stays bit-exact over any number of cycles                                          |
+| 2026-12-13 | No left/right swap of MediaPipe handedness; mirroring is display-only     | Current Tasks docs: labels refer to the subject's hands for unmirrored input                 |
+| 2026-12-13 | Block MediaPipe's usage-metrics upload (worker fetch guard + CSP)         | The library posts usage logs to Google every ~60 s; frames must stay local                   |
+| 2026-12-13 | Serve the WASM runtime from the installed npm package via a Vite plugin   | Offline, no CDN, runtime always matches the JS package version                               |
+| 2026-12-13 | Model downloaded by script and verified by size + SHA-256, not committed  | Keeps a 7.8 MB binary out of Git while staying reproducible and tamper-evident               |
+| 2026-12-13 | Latest-frame-wins with one frame in flight and a 5 s stall guard          | Bounded latency under load; first software-GPU inference measured at ~3 s                    |
+| 2026-12-13 | Auto delegate skips software-rendered WebGL                               | Measured 556 ms (SwiftShader GPU) vs 70 ms (CPU) median inference                            |
+| 2026-12-13 | Real-image landmark fixtures in addition to synthetic hands               | Tests the hand model against genuine MediaPipe output, without storing images                |
+| 2026-12-13 | Timing statistics restart when the tracker restarts                       | Percentiles never mix two inference devices                                                  |
+| 2026-12-13 | One Euro is the default cursor filter (β 20, d_cutoff 1.5 Hz)             | Only filter improving jitter, shape and overshoot at once, at < 8 ms lag (synthetic)         |
+| 2026-12-13 | Filter in image-height units with one speed norm for both axes            | Same behaviour in every direction and at every camera resolution                             |
+| 2026-12-13 | One Euro speed from raw samples, seeded on the first interval             | Estimate-based speed is biased by 1 + lag/Δt; seeding cuts post-dropout error 7.9 → 4.6 px   |
+| 2026-12-13 | Centripetal (α = 0.5) Catmull-Rom with corner detection for hand strokes  | Passes through samples, no loops at uneven spacing, sharp corners stay sharp                 |
+| 2026-12-13 | Benchmark results generated into the repo and checked by a test           | Published numbers always match the code; nothing typed in by hand                            |
+| 2026-12-13 | Pinch = press with the current tool; tool sessions shared with the mouse  | One implementation per tool; shapes, select and pan work by hand with no extra code          |
+| 2026-12-13 | Pinch also requires the index finger away from the palm (`indexReach`)    | A real fist has a pinch ratio of 0.32: fingertip distance alone reads fists as pinches       |
+| 2026-12-13 | Gesture state machine runs in the tracking session                        | Recordings drive gestures exactly like the camera; tests use the real pipeline               |
+| 2026-12-13 | Interaction region in displayed coordinates with the viewport's aspect    | Mirror-correct mapping that follows the preview; uniform scale keeps circles round           |
+| 2026-12-13 | Uncertain samples held back and dropped on release (≤ 150 ms)             | Removes the release hook without delaying committed ink by more than 150 ms                  |
+| 2026-12-13 | Gesture guide is a floating card, not a dialog                            | A modal would block the canvas and could not be dismissed by hand                            |
+| 2026-12-14 | One gesture machine per hand, combined by a pure coordinator              | Timing and loss handling stay per hand; two-hand rules are testable on features alone        |
+| 2026-12-14 | Gesture meaning set by bindings per mode, latched on every mode change    | The pinch that chooses a menu item, or answers a prompt, can never draw                      |
+| 2026-12-14 | Two-hand view computed from the gesture's start, not per-frame deltas     | No drift; both pinch points stay pinned; resumption re-anchors instead of jumping            |
+| 2026-12-14 | Strokes younger than 300 ms are discarded when the second hand pinches    | Two pinches are never exactly simultaneous; the first one should not leave ink               |
+| 2026-12-14 | Menu items chosen by direction; choice taken at the pinch start           | Small movements reach every item; closing the fingers cannot change the choice               |
+| 2026-12-14 | Clear confirmation is a non-modal card answered by gesture or mouse       | A modal dialog could not be answered by hand; clearing stays undoable                        |
+| 2026-12-14 | Three layer caches (below / active / above) instead of one per layer      | Memory independent of layer count; drawing touches only the active cache                     |
+| 2026-12-14 | Each layer composited in isolation, then drawn with its opacity           | Erasers cut only their own layer; translucent layers do not show their own overlaps          |
+| 2026-12-14 | Visibility and lock are not undoable; name, opacity and order are         | Toggling what you see is not an edit; matches common editors                                 |
+| 2026-12-14 | One JSON format for files and IndexedDB, validated on every read          | A damaged database record is reported like a damaged file, never crashes the editor          |
+| 2026-12-14 | Samples stored as flat arrays rounded to 1/100 unit                       | ~2.5× smaller files; error far below a pixel; re-serialising is lossless                     |
+| 2026-12-14 | Shapes saved as exact descriptors, outline rebuilt on load                | A hand-edited file cannot make a shape's outline disagree with the shape                     |
+| 2026-12-14 | Autosave after 1 s of quiet (max 8 s), not on every stroke                | Bounded loss on a crash without writing during continuous drawing                            |
+| 2026-12-14 | SVG erasers exported as luminance masks over earlier ink                  | Same arithmetic as `destination-out`; later ink stays uncut, as on the canvas                |
+| 2026-12-14 | AR ink is screen-anchored on a fixed 1280-unit frame with a locked view   | Honest without scene tracking; the frame keeps ink aligned with the image at any window size |
+| 2026-12-14 | Camera image is a `<video>` behind a transparent canvas, not drawn in it  | No per-frame canvas work for video; ink caches stay valid while the video plays              |
+| 2026-12-14 | Frozen AR stills kept in memory only                                      | Camera images never reach storage; only an explicit composite export writes one              |
+| 2026-12-14 | Shape recognition suggests, never converts, and is off by default         | Ordinary artwork is never changed without the user's say; conversion is undoable             |
+| 2026-12-14 | Polygon vertices kept only if they turn ≥ 25° and keep sides ≥ 12%        | Wobble at small sizes produced extra corners (rectangle → pentagon) in the benchmark         |
+| 2026-12-14 | Recognition benchmark generated into the repo and checked by a test       | Published rates and confusions always match the code; nothing typed by hand                  |
+| 2026-12-14 | New `polygon` shape kind; project format v2 (v1 files open unchanged)     | Triangles and polygons need exact vertices; v1 readers refuse v2 instead of losing shapes    |
+| 2026-12-14 | Thumbs up bound to accept only while a suggestion is shown                | No new mode: drawing gestures keep working, and the gesture has no meaning otherwise         |
+| 2026-12-14 | Dependencies split into a `vendor` chunk                                  | Removes the 500 kB warning; app updates no longer invalidate the cached libraries            |
+| 2026-12-14 | Plain Three.js for 3D, not React Three Fiber                              | One imperative renderer like the 2D one; no per-frame React work; fewer dependencies         |
+| 2026-12-14 | 3D depth chosen with a drawing plane, never read from MediaPipe `z`       | Landmark `z` is wrist-relative, not metric; explicit depth is predictable                    |
+| 2026-12-14 | Depth by wheel, keys, slider and the second hand; no palm-size depth      | Apparent palm size changes with rotation and spread; it would move the plane unasked         |
+| 2026-12-14 | Depth read per sample during a stroke                                     | Lets a stroke go straight into the depth; plane orientation stays fixed for the stroke       |
+| 2026-12-14 | Separate 3D document and history; project format v3                       | 2D engine untouched; v2 readers refuse v3 instead of dropping the 3D scene                   |
+| 2026-12-14 | Three.js lazy-loaded in its own chunks                                    | The 2D studio downloads none of it; no chunk-size warning                                    |
+| 2026-12-14 | A fresh `<canvas>` for every 3D renderer                                  | A WebGL context lost on dispose cannot be reused (blank view under React's double mount)     |
+| 2026-12-14 | GLB at 0.1 m per scene unit                                               | The 20-unit grid becomes 2 m: drawings open at a sensible size in model viewers              |
+| 2026-12-14 | Edit timeline recorded from document changes, not commands                | Every edit path is captured; replay needs no per-command code                                |
+| 2026-12-14 | Timeline references strokes; files store each stroke once (id or archive) | Strokes are immutable; the example's timeline adds 6 strokes to 18 rather than copying all   |
+| 2026-12-14 | A stored timeline is replayed and compared with the drawing on every read | A damaged or hand-edited timeline can never show a replay that ends somewhere else           |
+| 2026-12-14 | Replay runs its own `DrawingEngine`, with checkpoints every 64 steps      | The project cannot be mutated by replay; seeking costs at most 63 steps                      |
+| 2026-12-14 | Skip idle time caps pauses at 500 ms; without it at 30 s                  | Strokes keep their real speed at 1×; breaks between sessions never leave a blank replay      |
+| 2026-12-14 | Timelapse via `MediaRecorder` in real time, no muxer dependency           | Browser-native and offline; the missing WebM seek index is documented instead                |
+| 2026-12-14 | Example drawing generated through the real engine and checked by a test   | Reproducible and always in the current format; nothing hand-written or recorded              |
+| 2026-12-14 | Settings persisted as one lenient `localStorage` record                   | Settings stay in their own stores; a bad field keeps its default instead of losing the rest  |
+| 2026-12-14 | Single-key shortcuts can be turned off                                    | WCAG 2.1.4 (Character Key Shortcuts); speech input and accidental presses                    |
+| 2026-12-14 | Calibration measures relative to the user's open hand; applied on Save    | Works even when the current threshold misses the user's pinch; nothing changes unasked       |
+| 2026-12-14 | Calibration timed by frame timestamps; hand input paused while it runs    | Recordings and tests behave like the camera; a calibration pinch never draws                 |

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { resolveShortcut, type ShortcutAction } from '../app/shortcuts';
+import { isCharacterKey, resolveShortcut, type ShortcutAction } from '../app/shortcuts';
+import { useSettingsStore } from '../settings/settingsStore';
 import type { DrawingEngine } from '../engine/drawingEngine';
 import { applySimilarityToVector, invertSimilarity } from '../math/similarity';
 import { useEditorStore } from '../state/editorStore';
@@ -234,6 +235,14 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'show-export':
       store.showDialog('export');
       break;
+    case 'show-replay':
+      if (store.mode !== '3d') {
+        store.showDialog('replay');
+      }
+      break;
+    case 'show-settings':
+      store.showDialog('settings');
+      break;
   }
 }
 
@@ -261,6 +270,9 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       if (event.key === ' ' && event.repeat && store.panOverride) {
         event.preventDefault(); // swallow auto-repeat while panning
         return;
+      }
+      if (!useSettingsStore.getState().characterKeyShortcuts && isCharacterKey(event)) {
+        return; // switched off in Settings (WCAG 2.1.4)
       }
       const action = resolveShortcut(event);
       if (action === null) {

@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { resetSettingsStore } from '../settings/settingsStore';
 import { installCanvasStub } from './canvasStub';
 
 installCanvasStub();
@@ -48,5 +49,13 @@ Object.defineProperty(HTMLMediaElement.prototype, 'pause', {
 });
 
 afterEach(() => {
+  // Unmounting saves settings; clear them afterwards so no test sees another's settings.
   cleanup();
+  if (typeof localStorage !== 'undefined') {
+    localStorage.clear();
+  }
+  resetSettingsStore();
+  if (typeof document !== 'undefined') {
+    delete document.documentElement.dataset.theme;
+  }
 });

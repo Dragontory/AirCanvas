@@ -72,6 +72,39 @@
   }
 }
 
+/* Theme: dark is the default; Settings → Theme sets data-theme on <html> (see settings/theme.ts).
+   The light theme overrides the same tokens, so every component follows without changes.
+   Text tokens keep at least 4.5:1 contrast on the panels. */
+:root {
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --color-app: #eceef2;
+  --color-panel: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-raised: #f0f1f4;
+  --color-hover: #e6e8ed;
+  --color-pressed: #dadde4;
+
+  --color-line: #dcdfe5;
+  --color-line-strong: #c4c8d1;
+
+  --color-ink: #17181c;
+  --color-ink-2: #474954;
+  --color-ink-3: #5f616c;
+
+  --color-accent: #5457d6;
+  --color-accent-strong: #3f42bd;
+  --color-accent-soft: rgb(84 87 214 / 0.12);
+
+  --color-danger: #cc3737;
+  --color-danger-strong: #ad2b2b;
+  --color-danger-soft: rgb(204 55 55 / 0.1);
+}
+
 @layer base {
   html,
   body,
@@ -129,6 +162,15 @@
       0 8px,
       8px -8px,
       -8px 0;
+  }
+
+  :root[data-theme='light'] .checkerboard {
+    background-color: #e3e4e9;
+    background-image:
+      linear-gradient(45deg, #d3d5dc 25%, transparent 25%),
+      linear-gradient(-45deg, #d3d5dc 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #d3d5dc 75%),
+      linear-gradient(-45deg, transparent 75%, #d3d5dc 75%);
   }
 
   /* Cursor per tool; brushes hide the system cursor and show .brush-cursor instead. */

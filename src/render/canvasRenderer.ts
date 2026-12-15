@@ -59,6 +59,16 @@ export interface ScreenRect {
   readonly height: number;
 }
 
+/**
+ * Draws on top of everything else each frame. `device` maps world coordinates to backing-store
+ * pixels and is already set on the context; `scale` is device pixels per world unit.
+ */
+export type OverlayPainter = (
+  context: CanvasRenderingContext2D,
+  device: Affine,
+  scale: number,
+) => void;
+
 export interface CanvasRendererOptions {
   /** Clock used to time cache rebuilds (injectable for tests). */
   readonly now?: () => number;
@@ -171,6 +181,7 @@ export class CanvasRenderer {
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private frameHandle: number | null = null;
   private disposed = false;
+  private overlayPainter: OverlayPainter | null = null;
 
   private background: CanvasBackground = { color: null, grid: 'none' };
   private renderOptions: StrokeRenderOptions = DEFAULT_RENDER_OPTIONS;
@@ -249,6 +260,12 @@ export class CanvasRenderer {
   }
 
   /** Marquee rectangle in screen coordinates, or `null` to hide it. */
+  /** Installs (or removes) a painter drawn above everything (e.g. the replay cursor). */
+  setOverlayPainter(painter: OverlayPainter | null): void {
+    this.overlayPainter = painter;
+    this.requestRender();
+  }
+
   setMarquee(marquee: ScreenRect | null): void {
     this.marquee = marquee;
     this.requestRender();
@@ -328,6 +345,12 @@ export class CanvasRenderer {
 
     this.drawTransientEdit(context, device);
     this.drawOverlays(context, device);
+    if (this.overlayPainter !== null) {
+      setContextTransform(context, device);
+      context.save();
+      this.overlayPainter(context, device, this.view.getView().scale * this.scaleX);
+      context.restore();
+    }
 
     this.stats = {
       ...this.stats,

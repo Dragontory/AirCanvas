@@ -261,7 +261,7 @@ describe('3D mode', () => {
       const [summary] = await storage.list();
       expect(summary).toBeDefined();
       const file = (await storage.load(summary!.id)) as ProjectFile;
-      expect(file.version).toBe(3);
+      expect(file.version).toBe(4);
       expect(file.canvas.mode).toBe('3d');
       expect(file.spatial.strokes).toHaveLength(1);
       expect(file.strokes).toHaveLength(0);

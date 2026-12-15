@@ -1,4 +1,5 @@
 import { shapeOutline } from '../engine/shapes';
+import type { Timeline } from '../engine/timeline';
 import {
   MAX_LAYERS,
   MAX_LAYER_NAME_LENGTH,
@@ -18,6 +19,12 @@ import { clampZoom } from '../view/viewTransform';
 import { clampDepth } from '../spatial/drawingPlane';
 import { DEFAULT_ORBIT_VIEW, normalizeOrbitView, type OrbitView } from '../spatial/orbitView';
 import { MAX_SPATIAL_WIDTH, type SpatialPoint, type SpatialStroke } from '../spatial/types';
+import {
+  encodeTimeline,
+  readTimeline,
+  serializeTimeline,
+  type ProjectFileTimeline,
+} from './timelineFormat';
 
 /**
  * The AirCanvas project file: a versioned JSON document holding everything needed to rebuild a
@@ -28,7 +35,7 @@ import { MAX_SPATIAL_WIDTH, type SpatialPoint, type SpatialStroke } from '../spa
  * damaged file. See docs/project-format.md for the specification.
  */
 export const PROJECT_FORMAT = 'aircanvas/project';
-export const PROJECT_VERSION = 3;
+export const PROJECT_VERSION = 4;
 export const PROJECT_FILE_EXTENSION = '.aircanvas.json';
 export const PROJECT_MIME_TYPE = 'application/json';
 
@@ -78,10 +85,14 @@ export interface Project {
   readonly layers: readonly Layer[];
   readonly strokes: readonly Stroke[];
   readonly spatial: ProjectSpatial;
+  /** The edit timeline for replay (absent for drawings recorded before version 4). */
+  readonly timeline?: Timeline;
+  /** Non-fatal remarks from reading the file (e.g. a timeline that could not be used). */
+  readonly notes?: readonly string[];
 }
 
 // -----------------------------------------------------------------------------------------------
-// File structure (version 3)
+// File structure (version 4)
 // -----------------------------------------------------------------------------------------------
 
 export interface ProjectFileStroke {
@@ -136,6 +147,7 @@ export interface ProjectFile {
   readonly layers: readonly Layer[];
   readonly strokes: readonly ProjectFileStroke[];
   readonly spatial: ProjectFileSpatial;
+  readonly timeline?: ProjectFileTimeline;
 }
 
 export const GENERATOR = 'AirCanvas';
@@ -257,6 +269,9 @@ export function encodeProject(project: Project): ProjectFile {
       depth: project.spatial.depth,
       strokes: project.spatial.strokes.map(encodeSpatialStroke),
     },
+    ...(project.timeline === undefined
+      ? {}
+      : { timeline: encodeTimeline(project.timeline, project.strokes, encodeStroke) }),
   };
 }
 
@@ -267,7 +282,7 @@ export function encodeProject(project: Project): ProjectFile {
  */
 export function serializeProject(project: Project): string {
   const file = encodeProject(project);
-  const { layers, strokes, spatial, ...header } = file;
+  const { layers, strokes, spatial, timeline, ...header } = file;
   const headerJson = JSON.stringify(header, null, 2);
   const list = (items: readonly unknown[], indent = '  '): string =>
     items.length === 0
@@ -276,9 +291,11 @@ export function serializeProject(project: Project): string {
   const spatialJson =
     `{\n    "view": ${JSON.stringify(spatial.view)},\n    "depth": ${JSON.stringify(spatial.depth)},` +
     `\n    "strokes": ${list(spatial.strokes, '    ')}\n  }`;
+  const timelineJson =
+    timeline === undefined ? '' : `,\n  "timeline": ${serializeTimeline(timeline, '  ')}`;
   return (
     `${headerJson.slice(0, -2)},\n  "layers": ${list(layers)},\n  "strokes": ${list(strokes)},` +
-    `\n  "spatial": ${spatialJson}\n}\n`
+    `\n  "spatial": ${spatialJson}${timelineJson}\n}\n`
   );
 }
 
@@ -317,10 +334,13 @@ export type ProjectMigration = (data: JsonObject) => JsonObject;
  * - 2 → 3: version 3 added the 3D scene (`spatial`: camera, drawing depth, tube strokes) and the
  *   `3d` mode. Files without a scene open with an empty one, so no data changes; older readers
  *   refuse version 3 rather than silently dropping 3D strokes.
+ * - 3 → 4: version 4 added the edit timeline (`timeline`) used by replay. Files without one
+ *   replay their strokes in drawing order, so no data changes.
  */
 export const PROJECT_MIGRATIONS: Readonly<Record<number, ProjectMigration>> = {
   1: (data) => data,
   2: (data) => data,
+  3: (data) => data,
 };
 
 /** Brings data of any supported version up to `current` by applying migrations in sequence. */
@@ -883,6 +903,24 @@ export function parseProject(input: unknown, now: Date = new Date()): Project {
   const spatial = readSpatial(data.spatial, issues, PROJECT_LIMITS.maxPoints - pointTotal);
   issues.throwIfAny();
 
+  const spatialPoints = spatial.strokes.reduce((total, stroke) => total + stroke.points.length, 0);
+  const { timeline, note } = readTimeline(data.timeline, {
+    contents: { layers, strokes },
+    pointBudget: PROJECT_LIMITS.maxPoints - pointTotal - spatialPoints,
+    maxStrokes: PROJECT_LIMITS.maxStrokes,
+    readStroke: (value, path, ids) => {
+      const local = new Issues();
+      const stroke = readStroke(value, path, ids, local);
+      return { stroke, problem: local.list[0] ?? null };
+    },
+    readLayers: (value, path) => {
+      const local = new Issues();
+      const result = readLayers(value, local);
+      const problem = local.list[0];
+      return problem === undefined ? result.layers : `${path}: ${problem}`;
+    },
+  });
+
   const active =
     typeof data.activeLayerId === 'string' && layerIds.has(data.activeLayerId)
       ? data.activeLayerId
@@ -897,6 +935,8 @@ export function parseProject(input: unknown, now: Date = new Date()): Project {
     layers,
     strokes,
     spatial,
+    ...(timeline === null ? {} : { timeline }),
+    ...(note === null ? {} : { notes: [note] }),
   };
 }
 

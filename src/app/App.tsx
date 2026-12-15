@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { CanvasViewport } from '../components/canvas/CanvasViewport';
 import { GestureGuide } from '../components/canvas/GestureGuide';
 import { ClearCanvasDialog } from '../components/dialogs/ClearCanvasDialog';
@@ -11,6 +11,11 @@ import { StatusBar } from '../components/layout/StatusBar';
 import { ToolRail } from '../components/layout/ToolRail';
 import { TopBar } from '../components/layout/TopBar';
 import { ProjectToast } from '../components/project/ProjectToast';
+import { ReplayView } from '../components/replay/ReplayView';
+import { CalibrationDialog } from '../components/settings/CalibrationDialog';
+import { CalibrationOffer } from '../components/settings/CalibrationOffer';
+import { PerformanceOverlay } from '../components/settings/PerformanceOverlay';
+import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { CameraPreview } from '../components/tracking/CameraPreview';
 import { SpatialViewport } from '../components/spatial/SpatialViewport';
 import { DrawingEngine } from '../engine/drawingEngine';
@@ -19,6 +24,13 @@ import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useProjectPersistence } from '../hooks/useProjectPersistence';
 import { ProjectManager } from '../project/projectManager';
 import { createBrowserProjectStorage, type ProjectStorage } from '../project/projectStorage';
+import {
+  attachSettingsPersistence,
+  browserSettingsStorage,
+  type KeyValueStorage,
+} from '../settings/attachSettings';
+import { useSettingsStore } from '../settings/settingsStore';
+import { attachTheme } from '../settings/theme';
 import { useEditorStore } from '../state/editorStore';
 import { isStyledTool } from '../state/tools';
 import { createBrowserTrackingSession } from '../tracking/browserSession';
@@ -96,6 +108,17 @@ function Workspace() {
     [engine],
   );
 
+  if (openDialog === 'replay' && !spatialMode) {
+    // The replay takes the whole window; the canvas (and hand input with it) is unmounted, so
+    // nothing can change the drawing while it plays.
+    return (
+      <div className="flex h-full flex-col">
+        <ReplayView />
+        <ProjectToast />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
       <TopBar fullscreen={fullscreen} />
@@ -105,6 +128,8 @@ function Workspace() {
           {spatialMode ? <SpatialViewport /> : <CanvasViewport />}
           <GestureGuide />
           <CameraPreview />
+          <PerformanceOverlay />
+          <CalibrationOffer />
         </main>
         {inspectorOpen && <SidePanel />}
       </div>
@@ -113,6 +138,8 @@ function Workspace() {
       {openDialog === 'shortcuts' && <ShortcutsDialog />}
       {openDialog === 'projects' && <ProjectsDialog />}
       {openDialog === 'export' && (spatialMode ? <SpatialExportDialog /> : <ExportDialog />)}
+      {openDialog === 'settings' && <SettingsDialog />}
+      {openDialog === 'calibration' && <CalibrationDialog />}
       <ProjectToast />
     </div>
   );
@@ -125,9 +152,16 @@ interface AppProps {
   readonly storage?: ProjectStorage | null;
   /** Injected in tests (jsdom has no WebGL); Three.js is loaded on demand otherwise. */
   readonly spatialRenderer?: SpatialRendererFactory;
+  /** Injected in tests; `localStorage` otherwise (`null`: settings are not kept). */
+  readonly settingsStorage?: KeyValueStorage | null;
 }
 
-export function App({ tracking, storage, spatialRenderer = loadThreeRenderer }: AppProps = {}) {
+export function App({
+  tracking,
+  storage,
+  spatialRenderer = loadThreeRenderer,
+  settingsStorage,
+}: AppProps = {}) {
   const [engine] = useState(() => new DrawingEngine());
   const [spatial] = useState(() => new SpatialEngine());
   const [session] = useState(() => tracking ?? createBrowserTrackingSession());
@@ -139,6 +173,21 @@ export function App({ tracking, storage, spatialRenderer = loadThreeRenderer }: 
         storage: storage === undefined ? createBrowserProjectStorage() : storage,
       }),
   );
+  const [keyValueStorage] = useState(() =>
+    settingsStorage === undefined ? browserSettingsStorage() : settingsStorage,
+  );
+  // Saved settings are restored before the first paint (no flash of the wrong theme).
+  useLayoutEffect(
+    () =>
+      attachSettingsPersistence({
+        storage: keyValueStorage,
+        session,
+        editor: useEditorStore,
+        settings: useSettingsStore,
+      }),
+    [session, keyValueStorage],
+  );
+  useLayoutEffect(() => attachTheme(useSettingsStore), []);
   // Turn the camera and worker off when the app unmounts (and between StrictMode double mounts).
   useEffect(
     () => () => {

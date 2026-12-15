@@ -343,7 +343,7 @@ synthetic playback, not a camera.
 
 **C. Physical webcam: not verified.** No gesture has been performed in front of a real camera.
 The pinch thresholds in particular are unmeasured on real pinches (see
-[gesture-recognition.md](gesture-recognition.md#12-limitations-and-what-is-not-yet-verified)).
+[gesture-recognition.md](gesture-recognition.md#13-limitations-and-what-is-not-yet-verified)).
 Suggested checklist (Windows, Chrome or Edge, a well-lit room):
 
 1. Start the camera. Open Hand tracking → Gestures and check that **Hand control** is on. Press
@@ -665,6 +665,105 @@ production build (`vite preview`); **33/33 passed on both**.
 - **Real GPU:** all rendering ran on SwiftShader; the frame rate with large scenes was not
   measured.
 - GLB files in an external viewer (Blender, a glTF viewer): checked by parsing only.
+- Windows browsers (this run used Chromium on WSL2; CI runs the unit tests on Windows).
+
+### Iteration 10 log
+
+**A. Automated tests (jsdom).** 911 tests pass (52 more than iteration 9):
+
+| File                                          | Tests | Covers                                                                                                                                                                                                                                    |
+| --------------------------------------------- | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/engine/timeline.test.ts`                 |     6 | random editing sessions replayed to the same document **after every operation**, causes incl. undo/redo, moves as offsets, conversions as replacements, drawings without a timeline, folding                                              |
+| `src/project/timelineFormat.test.ts`          |     4 | file round trip (causes, ms times, identical re-serialisation), each stroke stored once, damaged or mismatched timelines dropped with a note, version 3 files                                                                             |
+| `src/replay/replay.test.ts`                   |     8 | timing and idle skipping, framing bounds, reconstruction of old drawings, **exact rebuild at random seeks**, the original engine never mutated, sample-by-sample preview, cursor, captions                                                |
+| `src/replay/exampleDrawing.test.ts`           |     4 | committed example up to date with its generator, opens cleanly, exercises every op kind, replays to the saved drawing, idle skipping shortens it                                                                                          |
+| `src/app/App.replay.test.tsx`                 |     5 | Open example (and a 404), the player (scrub, speed, skip idle, keys, Esc), the drawing intact afterwards, `Shift+R` only in 2D, no `MediaRecorder` in jsdom → explanation                                                                 |
+| `src/calibration/calibrationRun.test.ts`      |     7 | full walkthrough with measurements, too-alike pinch retry, small-trace retry, skip all, a second hand, threshold and region helpers                                                                                                       |
+| `src/settings/settings.test.ts`               |     8 | lenient reading (invalid fields keep defaults; missing, non-JSON or non-object records), restoring into the stores and session, saving once settled and on detach, unavailable or full storage, theme resolution, character-key detection |
+| `src/app/App.settings.test.tsx`               |     9 | theme persisted across a remount, `Ctrl+,` and tab keys, single-key switch, performance overlay, reset, offer once, skip to summary, repeatable from Settings, blocked camera + Try again                                                 |
+| `src/app/App.gestures.test.tsx` (+1)          |     8 | hand input does not draw while the calibration wizard uses the hands                                                                                                                                                                      |
+| `src/project/projectFormat.test.ts` (changed) |    27 | version 4                                                                                                                                                                                                                                 |
+
+`npm run example -- --check`, `npm run bench:filters -- --check` and `npm run bench:shapes --
+--check` report their files up to date; `npm run check` and `npm run build` pass.
+
+**B. Real-browser verification.** Production build (`npm run build` + `vite preview`), headless
+Chromium 160 (Playwright build) with SwiftShader, 1440×860, driven by Playwright scripts outside the repository.
+**No physical webcam was used.** Two kinds of input stood in for one, reported separately:
+a **synthetic landmark recording** (generated hand poses played through the real tracking
+pipeline via Hand tracking → Playback) and **Chromium's fake camera**
+(`--use-fake-device-for-media-stream`, a moving green test pattern that contains no hand).
+
+_Replay and timelapse_ (17/17 checks, final run):
+
+1. **Open example** imported _Harbour at dusk (example)_ with 18 strokes; the notice pointed to
+   Replay.
+2. The replay canvas had **0 ink pixels at 0:00**, 92,888 at mid-point and 117,038 at the end
+   (pixels differing from the background, read with `getImageData`). Seeking back to the
+   mid-point gave **exactly 92,888 again**.
+3. **Skip idle time**: 34.2 s replay length, against 75.5 s with it off (the 42 s break capped at
+   30 s).
+4. At **16×** the replay reached its end (34,200 of 34,200 ms) after 2.14 s of wall time, and Play
+   reappeared.
+5. Captions seen while playing at 16× (sampled, so not every one is caught): _Rename layer_,
+   _Add layer_, _Undo · Draw stroke_, _Move_, _Hide layer_, _Layer opacity_ (an earlier run also
+   caught _Erase strokes_).
+6. **Export video…** offered **WebM (VP9)**. A 15 s 720p recording showed 24% progress after 4 s
+   and downloaded `Harbour at dusk (example) (timelapse).webm` (518 KB) after 16.6 s, with an
+   EBML header (`1a45dfa3`).
+7. The downloaded file, played back in a `<video>` element frame by frame
+   (`requestVideoFrameCallback`), is **1280×720, 16.47 s** long; 419 frames were decoded (493 in
+   an earlier run: the count depends on how well the software renderer kept up). The first frame
+   has 0 ink pixels, the last 104,357; the last frame was looked at and shows the finished
+   harbour.
+8. The drawing still had 18 strokes after replay and export.
+
+_Settings and calibration_ (20/20 checks):
+
+1. Dark theme by default. **Light** applied at once (body background `rgb(236, 238, 242)`); the
+   light workspace and dialogs were looked at in screenshots.
+2. Turned off single-key shortcuts (then `M` did not select the Marker), turned on the
+   performance overlay, set Sensitivity to High. After 600 ms the record in `localStorage` was
+   653 bytes. **After a reload** all four were restored.
+3. **Calibration from the synthetic recording** (17.5 s, 525 frames): steps 1–5 completed by
+   themselves at 0.9, 2.6, 4.6, 6.2 and 11.9 s; step 6 (the cursor test) was skipped because the
+   recording does not aim at the targets. Summary: drawing hand **Right**, pinch threshold
+   **0.40 palm sizes** (pinched 0.11, relaxed 0.97), region **30% reach, centred at 42%, 37%**.
+   **Save calibration** changed the stored pinch threshold from 0.35 to 0.397 and the reach from
+   0.7 to 0.3, and Settings → Calibration then said "just now".
+4. **Fake camera:** when the camera went live, the one-time **calibration offer** appeared;
+   **Calibrate** opened the wizard showing the live (test-pattern) image and "Waiting for your
+   hand…"; after skipping and reloading, starting the camera again did **not** offer it again.
+5. Console: no errors in either run (two MediaPipe "Created TensorFlow Lite XNNPACK delegate"
+   info lines, logged at error level by the library). Outgoing requests were not logged in these
+   runs.
+
+**Defects found by these runs and fixed in this iteration:**
+
+- **The replay's last 62 ms could not be reached with the scrubber.** Its step is 100 ms and its
+  maximum was the exact length (34,162 ms), so the browser snapped the end to 34,100. The
+  maximum is now rounded up to a whole step; `App.replay.test.tsx` checks it.
+- The speed buttons were squeezed into "0.5×1×2×4×8×16×"; they now have a fixed width.
+- The calibration offer's buttons wrapped onto two lines and ran under the camera preview; the
+  offer is now a compact card.
+- In the cursor test, a finger outside the measured region showed no cursor and the status
+  still said "Hold it there…". The cursor now waits at the edge as a hollow ring, and the status
+  says the finger is outside the drawing region. Each step also has its own status text.
+- The wizard used `performance.now()` for its holds, so a recording played faster than real time
+  (as in tests) never completed a hold; it now uses the frames' own timestamps (found by
+  `App.gestures.test.tsx`).
+
+**C. Not verified.**
+
+- **Physical webcam:** the wizard with a real hand, its measured thresholds and region on real
+  hands, the performance overlay's numbers with a real camera (with the fake camera it shows
+  camera and tracking rates on SwiftShader, which says nothing about real hardware).
+- Camera **disconnects** during calibration and **permission denial** in a real browser prompt:
+  covered by unit tests with a fake `mediaDevices` (`NotAllowedError`), not with a real prompt.
+- **Timelapse in other browsers:** Firefox and Safari were not tried; MP4 output (Safari) is
+  untested. Seeking in the WebM in external players was not tried.
+- The **System** theme following an OS change while open: unit-tested with a fake
+  `matchMedia`, not tried in a browser.
 - Windows browsers (this run used Chromium on WSL2; CI runs the unit tests on Windows).
 
 ## Continuous integration

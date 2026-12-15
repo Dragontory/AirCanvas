@@ -20,6 +20,18 @@ export interface Command<D = DrawingDocument> {
 
 export const DEFAULT_HISTORY_LIMIT = 500;
 
+/** How a command is being run. */
+export type HistoryStepKind = 'do' | 'undo' | 'redo';
+
+/**
+ * Told around every command the history runs, so document changes can be attributed to it (the
+ * edit timeline records "Undo Draw stroke" rather than a bare removal).
+ */
+export interface HistoryRunObserver {
+  begin(kind: HistoryStepKind, label: string): void;
+  end(): void;
+}
+
 /**
  * Linear undo/redo history.
  *
@@ -34,6 +46,7 @@ export class CommandHistory<D = DrawingDocument> {
   private readonly listeners = new Set<() => void>();
   private readonly document: D;
   private readonly limit: number;
+  private observer: HistoryRunObserver | null = null;
 
   constructor(document: D, limit: number = DEFAULT_HISTORY_LIMIT) {
     if (!Number.isInteger(limit) || limit < 1) {
@@ -63,8 +76,15 @@ export class CommandHistory<D = DrawingDocument> {
     return this.undoStack.length;
   }
 
+  /** Installs (or removes, with null) the observer told about every command run. */
+  setRunObserver(observer: HistoryRunObserver | null): void {
+    this.observer = observer;
+  }
+
   execute(command: Command<D>): void {
-    command.apply(this.document);
+    this.run('do', command, () => {
+      command.apply(this.document);
+    });
     const top = this.undoStack.at(-1);
     if (this.redoStack.length === 0 && top?.merge?.(command) === true) {
       this.notify();
@@ -84,7 +104,9 @@ export class CommandHistory<D = DrawingDocument> {
     if (command === undefined) {
       return null;
     }
-    command.revert(this.document);
+    this.run('undo', command, () => {
+      command.revert(this.document);
+    });
     this.redoStack.push(command);
     this.notify();
     return command;
@@ -95,7 +117,9 @@ export class CommandHistory<D = DrawingDocument> {
     if (command === undefined) {
       return null;
     }
-    command.apply(this.document);
+    this.run('redo', command, () => {
+      command.apply(this.document);
+    });
     this.undoStack.push(command);
     this.notify();
     return command;
@@ -113,6 +137,20 @@ export class CommandHistory<D = DrawingDocument> {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  private run(kind: HistoryStepKind, command: Command<D>, action: () => void): void {
+    const observer = this.observer;
+    if (observer === null) {
+      action();
+      return;
+    }
+    observer.begin(kind, command.label);
+    try {
+      action();
+    } finally {
+      observer.end();
+    }
   }
 
   private notify(): void {

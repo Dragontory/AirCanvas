@@ -1,4 +1,4 @@
-import { FilePlus, ImageOff, Trash2, Upload } from 'lucide-react';
+import { FilePlus, ImageOff, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useProjectManager, useProjectState } from '../../app/projectContext';
 import { PROJECT_FILE_EXTENSION } from '../../project/projectFormat';
@@ -137,6 +137,15 @@ export function ProjectsDialog() {
         >
           <Upload size={15} aria-hidden="true" />
           Import project file…
+        </Button>
+        <Button
+          onClick={() => {
+            closeDialog();
+            void manager.openExample();
+          }}
+        >
+          <Sparkles size={15} aria-hidden="true" />
+          Open example
         </Button>
         <input
           ref={fileInput}

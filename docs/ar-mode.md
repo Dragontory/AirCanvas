@@ -103,8 +103,9 @@ never exported. Ink outside the frame is cropped.
 ## 7. Saving
 
 The mode is saved with the drawing (`canvas.mode`, project format version 2; see
-[project-format.md](project-format.md)). Video opacity and the skeleton switch are session
-settings and are not saved. Strokes are stored in world units, so the same drawing can be viewed
+[project-format.md](project-format.md)). Video opacity and the skeleton switch are app
+settings, not part of the drawing: since iteration 10 they are remembered in the browser's settings
+record (`localStorage`), not in the project. Strokes are stored in world units, so the same drawing can be viewed
 in either mode.
 
 ## 8. Verification and limitations

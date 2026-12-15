@@ -432,6 +432,38 @@ The engine exposes a `suppressionVersion` counter that changes only when the _se
 strokes changes. Updating a move offset therefore costs O(selected strokes) per frame and never
 rebuilds the cache.
 
+### How the data model supports replay and editing
+
+Replay ([replay.md](replay.md)) needs no separate recording of input, only properties of the
+data model that editing needed anyway:
+
+- **Strokes carry their own timing.** Every sample has `t` (ms since the stroke started) and
+  every stroke has `startedAt` and, for shapes, `duration`. A replay redraws each stroke at the
+  speed it was made, sample by sample, from the document alone. Old drawings without an edit
+  timeline replay this way, in `startedAt` order.
+- **Strokes are immutable and identified by id.** Every edit replaces stroke objects instead of
+  mutating them (a move creates translated copies; a shape conversion creates a new stroke with
+  the same id). The edit timeline can therefore keep **references** to stroke versions instead
+  of copies, and a version referenced by the timeline can never change underneath it.
+- **All edits go through five document operations** (`insertStroke(s)`, `removeStrokes`,
+  `updateStrokes`, `replaceLayers`, and loading). `TimelineRecorder` listens to those document
+  changes rather than to commands, so a new command type is recorded correctly without any
+  replay code, and the timeline's ops (`add`, `restore`, `remove`, `move`, `replace`, `layers`)
+  are exactly what `applyTimelineOp` replays.
+- **Commands restore exact indices and original objects** (see above). Undo is recorded as the
+  document change it makes, with the cause `undo`; because inverses are exact, replaying the
+  recorded changes reproduces the document bit for bit (tested on random sessions at every
+  step, and on the example drawing after a file round trip within its 1/100-unit rounding).
+- **Erasers are strokes.** Pixel erasing is a vector stroke composited with `destination-out`,
+  so erasing replays progressively like drawing, and stroke erasing is a `remove`.
+- **Edits that are not undo steps are still document changes.** Hiding or locking a layer is
+  not undoable but it is a `layers` change, so replay shows it at the right moment.
+
+The recorder adds a small cost to every edit (a map lookup per changed stroke to tell a move from
+other updates) and memory for one event per change; stroke data itself is shared with the
+document and the history. Loading a drawing suspends recording and starts the timeline from the
+loaded state, or continues the timeline saved with it.
+
 ## 8. Rendering pipeline (`src/render/canvasRenderer.ts`)
 
 Planes, composited bottom to top each frame:

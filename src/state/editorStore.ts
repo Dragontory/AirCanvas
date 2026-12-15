@@ -17,7 +17,8 @@ import {
   type ToolId,
 } from './tools';
 
-export type DialogId = 'clear-canvas' | 'shortcuts' | 'projects' | 'export';
+export type DialogId =
+  'clear-canvas' | 'shortcuts' | 'projects' | 'export' | 'replay' | 'settings' | 'calibration';
 
 export type SidePanelTab = 'properties' | 'layers' | 'tracking';
 
@@ -34,6 +35,17 @@ export const BACKGROUND_COLORS: Readonly<Record<'dark' | 'light', string>> = {
 };
 
 export const MAX_RECENT_COLORS = 8;
+
+/** Editor values that are settings (kept between sessions, not part of a drawing). */
+export const DEFAULT_EDITOR_PREFERENCES = {
+  arVideoOpacity: 1,
+  arShowSkeleton: false,
+  smartShapes: false,
+  shapeSensitivity: 'medium',
+} as const satisfies Pick<
+  EditorState,
+  'arVideoOpacity' | 'arShowSkeleton' | 'smartShapes' | 'shapeSensitivity'
+>;
 /** AR mode: the camera image's opacity is adjustable within this range. */
 export const AR_VIDEO_OPACITY_RANGE = [0.1, 1] as const;
 export const DEFAULT_DRAWING_NAME = 'Untitled drawing';
@@ -126,10 +138,7 @@ export function createInitialEditorState(): EditorState {
     customBackground: '#24304a',
     grid: 'dots',
     mode: 'canvas',
-    arVideoOpacity: 1,
-    arShowSkeleton: false,
-    smartShapes: false,
-    shapeSensitivity: 'medium',
+    ...DEFAULT_EDITOR_PREFERENCES,
     recentColors: [],
     drawingName: DEFAULT_DRAWING_NAME,
     inspectorOpen: true,

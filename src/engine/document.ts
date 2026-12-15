@@ -308,6 +308,26 @@ export class DrawingDocument {
     this.setLayers(this.layerList.with(index, layer));
   }
 
+  /**
+   * Replaces the whole layer list (replaying a recorded layer change). Every stroke must still
+   * have its layer, and ids must be unique.
+   */
+  replaceLayers(layers: readonly Layer[]): void {
+    if (layers.length === 0) {
+      throw new Error('A document needs at least one layer');
+    }
+    const ids = new Set(layers.map((layer) => layer.id));
+    if (ids.size !== layers.length) {
+      throw new Error('Duplicate layer id');
+    }
+    for (const stroke of this.strokeList) {
+      if (!ids.has(stroke.layerId)) {
+        throw new Error(`Stroke ${stroke.id} refers to missing layer ${stroke.layerId}`);
+      }
+    }
+    this.setLayers([...layers]);
+  }
+
   subscribe(listener: DocumentListener): () => void {
     this.listeners.add(listener);
     return () => {
