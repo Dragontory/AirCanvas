@@ -29,9 +29,19 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         // Libraries change less often than the app: a separate chunk stays cached across
-        // releases, and keeps each chunk under the size warning.
+        // releases, and keeps each chunk under the size warning. Three.js (3D mode only) gets
+        // its own chunks, loaded together when 3D mode first opens, so the 2D app never
+        // downloads it; `maxSize` splits it into a few parallel downloads under the warning.
         codeSplitting: {
-          groups: [{ name: 'vendor', test: /[\\/]node_modules[\\/]/ }],
+          groups: [
+            {
+              name: 'three',
+              test: /[\\/]node_modules[\\/]three[\\/]/,
+              priority: 2,
+              maxSize: 800_000,
+            },
+            { name: 'vendor', test: /[\\/]node_modules[\\/]/, priority: 1 },
+          ],
         },
       },
     },

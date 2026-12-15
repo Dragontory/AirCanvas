@@ -13,21 +13,22 @@ npm run bench:shapes  # regenerate docs/benchmarks/shape-recognition.md (-- --ch
 
 ## Strategy
 
-| Layer          | Tooling                                               | What is verified                                                                                                                                                                                                                                         |
-| -------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pure logic     | Vitest                                                | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                                                                           |
-| Property-style | Vitest + seeded PRNG (`mulberry32`)                   | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                                                                               |
-| Engine         | Vitest                                                | Document batch ops, commands, layers, selection, transient move/erase, snapshot semantics                                                                                                                                                                |
-| Rendering      | Vitest + recording canvas stub + fake timers          | Draw-call sequences, transform matrices, adaptive rebake policy, layer caches, overlays, HiDPI sizing                                                                                                                                                    |
-| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`          | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape, the shared input lock                                                                                                                                                  |
-| Gestures       | Vitest + real fixtures + scripted synthetic sequences | Classifier priorities and invariance, state-machine timing and loss handling, two-hand coordination, region and two-point transform maths, radial-menu targeting; sequences played through the real session and hand input controller onto a real engine |
-| Hand model     | Vitest + synthetic hands + **real MediaPipe output**  | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                                                                                |
-| Signal         | Vitest + seeded synthetic signals                     | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness                                                     |
-| Tracking       | Vitest + fake camera, fake worker, manual clock       | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                                                                                   |
-| Recognition    | Vitest + seeded synthetic strokes                     | Least-squares and moment fits, every shape kind over sizes, rotations and noise, irregular strokes never recognised, geometry accuracy, snapping, sensitivity nesting, suggestion lifecycle, benchmark freshness                                         |
-| Projects       | Vitest + `MemoryProjectStorage` + fake timers         | Format round trips and validation, migrations, autosave timing, recovery, storage failures, PNG/SVG export                                                                                                                                               |
-| UI integration | Testing Library + user-event                          | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, layers, drawings, export, camera preview, tracking panel, recording                                                                                             |
-| Static         | `tsc` (strict), ESLint (type-aware), Prettier         | Types, hooks rules, consistent style                                                                                                                                                                                                                     |
+| Layer          | Tooling                                                | What is verified                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pure logic     | Vitest                                                 | Matrix/similarity maths, view operations, geometry, shapes, brushes, colour, shortcuts, stores                                                                                                                                                           |
+| Property-style | Vitest + seeded PRNG (`mulberry32`)                    | Random round-trips, 10,000-step drift checks, reversed operation sequences                                                                                                                                                                               |
+| Engine         | Vitest                                                 | Document batch ops, commands, layers, selection, transient move/erase, snapshot semantics                                                                                                                                                                |
+| Rendering      | Vitest + recording canvas stub + fake timers           | Draw-call sequences, transform matrices, adaptive rebake policy, layer caches, overlays, HiDPI sizing                                                                                                                                                    |
+| Input          | Vitest + jsdom `PointerEvent` / `WheelEvent`           | Coordinate mapping through the view, sessions per tool, wheel, modifiers, Escape, the shared input lock                                                                                                                                                  |
+| Gestures       | Vitest + real fixtures + scripted synthetic sequences  | Classifier priorities and invariance, state-machine timing and loss handling, two-hand coordination, region and two-point transform maths, radial-menu targeting; sequences played through the real session and hand input controller onto a real engine |
+| Hand model     | Vitest + synthetic hands + **real MediaPipe output**   | Joint angles, extension, palm normal/facing, pinch, identity assignment, recording format                                                                                                                                                                |
+| Signal         | Vitest + seeded synthetic signals                      | Filter maths (step response, lag formulas, frame-rate independence, isotropy), spline and corner properties, RDP tolerance, incremental = batch conditioning, benchmark metrics and report freshness                                                     |
+| Tracking       | Vitest + fake camera, fake worker, manual clock        | Camera errors and fallbacks, worker init/verify/fallback, latest-frame-wins, stalls, metrics, playback                                                                                                                                                   |
+| Recognition    | Vitest + seeded synthetic strokes                      | Least-squares and moment fits, every shape kind over sizes, rotations and noise, irregular strokes never recognised, geometry accuracy, snapping, sensitivity nesting, suggestion lifecycle, benchmark freshness                                         |
+| 3D             | Vitest + a fake `SpatialRenderer` (jsdom has no WebGL) | Camera and plane maths, ray tests, 3D engine and history, pointer/wheel/hand input, tube geometry and GLB structure (`GLTFExporter` needs no WebGL), format v3; the app with a fake renderer                                                             |
+| Projects       | Vitest + `MemoryProjectStorage` + fake timers          | Format round trips and validation, migrations, autosave timing, recovery, storage failures, PNG/SVG export                                                                                                                                               |
+| UI integration | Testing Library + user-event                           | Drawing, shapes, selection, view controls, Space-pan, background, eraser modes, dialogs, layers, drawings, export, camera preview, tracking panel, recording                                                                                             |
+| Static         | `tsc` (strict), ESLint (type-aware), Prettier          | Types, hooks rules, consistent style                                                                                                                                                                                                                     |
 
 Test files sit next to the code they test (`*.test.ts` / `*.test.tsx`). Shared helpers live in
 `src/test/`:
@@ -342,7 +343,7 @@ synthetic playback, not a camera.
 
 **C. Physical webcam: not verified.** No gesture has been performed in front of a real camera.
 The pinch thresholds in particular are unmeasured on real pinches (see
-[gesture-recognition.md](gesture-recognition.md#11-limitations-and-what-is-not-yet-verified)).
+[gesture-recognition.md](gesture-recognition.md#12-limitations-and-what-is-not-yet-verified)).
 Suggested checklist (Windows, Chrome or Edge, a well-lit room):
 
 1. Start the camera. Open Hand tracking → Gestures and check that **Hand control** is on. Press
@@ -580,6 +581,91 @@ MediaPipe's test photo played as a fake camera, not a person in front of a webca
   corpus of real mouse or hand-tracked drawings was recorded.
 - Windows browsers (this run used Chromium on WSL2; CI runs the unit tests on Windows).
 - Front cameras whose resolution changes after start (the frame refit is unit-tested only).
+
+### Iteration 9 log
+
+**A. Automated tests (jsdom).** 859 tests pass (76 more than iteration 8):
+
+| File                                      | Tests | Covers                                                                                                                                                                                          |
+| ----------------------------------------- | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/math/vec3.test.ts`                   |     3 | ray–segment distance against a brute-force search on random cases, crossing/point/behind cases, parallel lines                                                                                  |
+| `src/spatial/orbitView.test.ts`           |    13 | camera basis (orthonormal, right-handed), projection round trip, orbit direction, clamping and wrapping, pan keeps content under the pointer, presets, fit, two-hand orbit with no drift        |
+| `src/spatial/spatialEngine.test.ts`       |    14 | drawing plane (vertical, flat, depth sign, misses, clamp), commit/undo/redo, spacing, snapshot stability, erase and clear as one step, load, ray hits on tubes and single samples, scene bounds |
+| `src/spatial/spatialInput.test.ts`        |    13 | tool and size mapping, drawing on the plane, **drawing into the depth** and along the line of sight, orbit/pan buttons, erase, wheel zoom/depth/orbit, Escape, input lock, misses, turntable    |
+| `src/spatial/spatialHands.test.ts`        |     6 | synthetic gesture sequences through the real `HandInputController`: pinch draws at the chosen depth, other-hand depth, fist orbit, two-hand zoom, two-finger erase, turntable stops             |
+| `src/spatial/three/exportGlb.test.ts`     |     5 | tube radius and caps, single sample, translucency, a **valid GLB** parsed back (one mesh and material per stroke, 0.1 scale), empty scene                                                       |
+| `src/spatial/spatialThumbnail.test.ts`    |     3 | empty scene, strokes projected from the saved camera and fitted in the image, a single sample as a dot                                                                                          |
+| `src/app/App.spatial.test.tsx`            |     8 | the whole app with a fake renderer: draw/undo separate from 2D, orbit, eraser, keys, switches, clear only the 3D scene, cursor, GLB and PNG export, WebGL failure card, saved v3 with thumbnail |
+| `src/app/spatialUi.test.ts`               |     4 | 3D radial menu layout and actions, tools, mode attach (tool fallback, turntable stop), shortcut routing                                                                                         |
+| `src/project/projectFormat.test.ts` (+3)  |    27 | 3D rounding round trip, layout, invalid scenes (exact issue list), version 3, v2 files open with an empty scene                                                                                 |
+| `src/project/projectManager.test.ts` (+3) |    22 | 3D scene autosaved, restored and reset; turntable saved only when it stops; thumbnail choice                                                                                                    |
+| `src/app/shortcuts.test.ts` (+1)          |    18 | `D`, `T`, PgUp/PgDn (repeat), view keys by physical key (row and numpad)                                                                                                                        |
+
+jsdom has no WebGL, so no automated test renders Three.js pixels: the renderer is exercised only
+in the browser runs below.
+
+**B. Real application in headless Chromium (1440×860), software WebGL.** WebGL ran on
+SwiftShader ("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)"),
+not on a GPU. A Playwright script (33 checks) ran against `npm run dev` and again against the
+production build (`vite preview`); **33/33 passed on both**.
+
+1. **Lazy loading.** No Three.js chunk was requested in Canvas mode; it loaded on clicking **3D**
+   (about 0.45 s on the dev server).
+2. **Views and depth.** Keys `1`/`3`/`5`/`7` showed Front, Right, Three-quarter and Top in the
+   status bar. Twelve `Shift` + wheel notches gave **Depth +3.00**; PgUp/PgDn stepped by 0.25
+   (down to −1.50).
+3. **A house drawn with the mouse** (10 strokes): front and back walls in the Front view at
+   depths 0 and +3, a door in blue, a coral gable roof, the side edges in the Right view at
+   depths ±1.5, the ridge at depth 0. Seen from Three-quarter, Top and an orbited view,
+   it reads as a house in 3D (screenshots checked by eye; the README image is from this run).
+4. **Line of sight.** With the mouse button held and the pointer still, eight PgUp presses
+   drew a stroke whose 9 samples (read from the exported project file) ran from z = 0 to −2
+   with x/(11 − z) constant at −0.2909: exactly along the camera ray.
+5. **Editing.** `Ctrl+Z` and `Ctrl+Shift+Z` undid and redid the last stroke; right-drag orbit
+   changed the view to _Custom view_; **T** set the turntable turning (the view left the Top
+   preset); the eraser removed the door (9 strokes), and undo restored it. (That drawing stops
+   the turntable is unit-tested, not checked in the browser.)
+6. **Exports.** GLB: parsed in the script, 10 meshes in a _Drawing_ node scaled 0.1, POSITION z
+   range −3.02…0.02 (the house's depth plus the tube radius), about 294 KB. View PNG at 2×:
+   2256×1576. Transparent PNG: 2256×1576 with 3,496,944 fully transparent and 48,820 opaque pixels
+   (the opaque PNG has none transparent). Project file: version 3, 11 spatial
+   strokes.
+7. **Persistence.** After a reload the drawing reopened in 3D with its 10 strokes; Canvas mode
+   showed its own (empty) drawing; going back to 3D kept the scene.
+8. **Hands (synthetic recording).** A 10.4 s recording of synthetic landmarks (312 frames, two
+   hands; no camera) was played back in 3D mode on both builds. The status bar went through
+   _Drawing · Pinch_ (stroke 1), _Drawing depth · Point_ while the other hand pinched and rose
+   (**Depth +0.90**), stroke 2 at the new depth, _Orbiting · Fist_ (view became _Custom view_),
+   _Two-hand transform · Pinch_, and _Menu · Open palm_ with the 3D radial menu (Pen, Colour,
+   Redo, Size, Scene, Tools, Undo, Eraser).
+9. Console: four ANGLE "GPU stall due to ReadPixels" performance warnings from the PNG
+   snapshots; no errors. No request left the origin.
+
+**Defects found by these runs and fixed in this iteration:**
+
+- **Blank white 3D view on the dev server.** React's development double mount disposed the
+  first renderer (which forces the WebGL context to be lost) and gave the second the same
+  `<canvas>`, whose context could not be recreated ("Cannot read properties of null (reading
+  'precision')"). Every renderer now creates its own canvas and removes it on dispose, and a
+  lost context shows the WebGL fallback card. Unit tests could not catch this (no WebGL in
+  jsdom).
+- **Stepped edges when changing depth mid-stroke.** Depth changed in 0.25 steps but a new sample
+  was taken only when the mouse moved, so depth edges looked like stairs. The last pointer
+  sample is now re-used immediately when the depth changes, and a sample counts as new when
+  the depth changed even if the pointer did not move (finding 4 above is the result).
+- The status bar showed the 2D eraser's "28 px" size in 3D (the 3D eraser has no size); hidden.
+- The opaque view PNG left out the grid and axes; only the transparent one does now.
+- The gesture status said _Panning_ and _Brush size_ in 3D; it now says _Orbiting_ and _Drawing
+  depth_.
+
+**C. Not verified.**
+
+- **Physical webcam:** drawing in 3D by hand, depth by the second hand, the 3D menu and two-hand
+  orbit were tried only with synthetic landmarks.
+- **Real GPU:** all rendering ran on SwiftShader; the frame rate with large scenes was not
+  measured.
+- GLB files in an external viewer (Blender, a glTF viewer): checked by parsing only.
+- Windows browsers (this run used Chromium on WSL2; CI runs the unit tests on Windows).
 
 ## Continuous integration
 

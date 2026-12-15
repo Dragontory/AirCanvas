@@ -12,7 +12,7 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react';
-import { useEngine, useEngineSnapshot } from '../../app/engineContext';
+import { useModeHistory } from '../../app/modeHistory';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
 import { useTrackingSession, useTrackingState } from '../../app/trackingContext';
@@ -59,9 +59,13 @@ function GestureGuideButton() {
   );
 }
 
+/** "Undo draw 3D stroke": the action's label in running text (only its first letter lowered). */
+function actionLabel(verb: string, label: string | null): string {
+  return label === null ? verb : `${verb} ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
 export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
-  const engine = useEngine();
-  const { canUndo, canRedo, undoLabel, redoLabel } = useEngineSnapshot();
+  const { canUndo, canRedo, undoLabel, redoLabel, undo, redo } = useModeHistory();
   const inspectorOpen = useEditorStore((state) => state.inspectorOpen);
   const toggleInspector = useEditorStore((state) => state.toggleInspector);
   const showDialog = useEditorStore((state) => state.showDialog);
@@ -90,17 +94,17 @@ export function TopBar({ fullscreen }: { fullscreen: FullscreenControls }) {
 
       <IconButton
         icon={Undo2}
-        label={undoLabel === null ? 'Undo' : `Undo ${undoLabel.toLowerCase()}`}
+        label={actionLabel('Undo', undoLabel)}
         shortcut={shortcutLabel('undo', apple)}
         disabled={!canUndo}
-        onClick={() => engine.undo()}
+        onClick={undo}
       />
       <IconButton
         icon={Redo2}
-        label={redoLabel === null ? 'Redo' : `Redo ${redoLabel.toLowerCase()}`}
+        label={actionLabel('Redo', redoLabel)}
         shortcut={shortcutLabel('redo', apple)}
         disabled={!canRedo}
-        onClick={() => engine.redo()}
+        onClick={redo}
       />
 
       <IconButton

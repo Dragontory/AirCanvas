@@ -32,6 +32,25 @@ const TWO_HAND_ENTRIES: readonly GuideEntry[] = [
   { gesture: 'Both palms', how: 'Hold, then thumbs up', action: 'Clear the canvas' },
 ];
 
+/** In 3D the same gestures act on the scene. */
+const SPATIAL_ENTRIES: readonly GuideEntry[] = [
+  { gesture: 'Point', how: 'Index finger up', action: 'Move the cursor on the drawing plane' },
+  { gesture: 'Pinch', how: 'Thumb and index together', action: 'Draw on the drawing plane' },
+  { gesture: 'Two fingers', how: 'Index and middle up, hold', action: 'Erase whole strokes' },
+  { gesture: 'Fist', how: 'Close your hand, hold', action: 'Grab and orbit the scene' },
+  {
+    gesture: 'Open palm',
+    how: 'Hold still',
+    action: 'Open the menu: views, turntable and more',
+  },
+];
+
+const SPATIAL_TWO_HAND_ENTRIES: readonly GuideEntry[] = [
+  { gesture: 'Pinch both', how: 'Move, spread, twist', action: 'Pan, zoom and turn the scene' },
+  { gesture: 'Other hand', how: 'Pinch, move up or down', action: 'Drawing depth' },
+  { gesture: 'Both palms', how: 'Hold, then thumbs up', action: 'Clear the 3D scene' },
+];
+
 function GuideList({ entries }: { readonly entries: readonly GuideEntry[] }) {
   return (
     <dl className="flex flex-col gap-1.5">
@@ -56,6 +75,7 @@ export function GestureGuide() {
   const open = useEditorStore((state) => state.gestureGuideOpen);
   const close = useEditorStore((state) => state.closeGestureGuide);
   const enabled = useTrackingState((state) => state.preferences.gestures.enabled);
+  const spatial = useEditorStore((state) => state.mode === '3d');
   if (!open) {
     return null;
   }
@@ -66,7 +86,9 @@ export function GestureGuide() {
     >
       <header className="mb-2 flex items-center gap-1.5">
         <Hand size={13} strokeWidth={2} className="text-accent-strong" aria-hidden="true" />
-        <h2 className="flex-1 text-xs font-semibold text-ink">Gestures</h2>
+        <h2 className="flex-1 text-xs font-semibold text-ink">
+          {spatial ? 'Gestures in 3D' : 'Gestures'}
+        </h2>
         <button
           type="button"
           aria-label="Close gesture guide"
@@ -81,11 +103,11 @@ export function GestureGuide() {
           Hand control is off. Turn it on in the Gestures section of Hand tracking.
         </p>
       )}
-      <GuideList entries={ENTRIES} />
+      <GuideList entries={spatial ? SPATIAL_ENTRIES : ENTRIES} />
       <h3 className="mt-2.5 mb-1.5 border-t border-line pt-2 text-[10px] font-semibold tracking-wide text-ink-3 uppercase">
         Two hands
       </h3>
-      <GuideList entries={TWO_HAND_ENTRIES} />
+      <GuideList entries={spatial ? SPATIAL_TWO_HAND_ENTRIES : TWO_HAND_ENTRIES} />
       <p className="mt-2 border-t border-line pt-2 text-[10px] leading-snug text-ink-3">
         Losing the hand for more than half a second ends the stroke: open your fingers, then pinch
         again. In the menu, the centre goes back or closes it.

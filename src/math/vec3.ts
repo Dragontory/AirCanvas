@@ -80,3 +80,67 @@ export function rotateAboutAxis3(v: Vec3, axis: Vec3, angle: number): Vec3 {
   const term3 = scale3(axis, dot3(axis, v) * (1 - cos));
   return add3(add3(term1, term2), term3);
 }
+
+export const UP3: Vec3 = { x: 0, y: 1, z: 0 };
+
+/** `a + b × factor`. */
+export function addScaled3(a: Vec3, b: Vec3, factor: number): Vec3 {
+  return { x: a.x + b.x * factor, y: a.y + b.y * factor, z: a.z + b.z * factor };
+}
+
+export function lerp3(a: Vec3, b: Vec3, t: number): Vec3 {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+}
+
+/** A ray `origin + t × direction` (t ≥ 0) with a unit direction. */
+export interface Ray3 {
+  readonly origin: Vec3;
+  readonly direction: Vec3;
+}
+
+export const pointOnRay = (ray: Ray3, t: number): Vec3 => addScaled3(ray.origin, ray.direction, t);
+
+/**
+ * The smallest distance between a ray and the segment `a`–`b`, with the ray parameter of the
+ * closest point (so callers can tell how far away the hit is).
+ *
+ * Minimises |r + t·d − s·e|² over t ≥ 0 and s ∈ [0, 1] (r = origin − a, e = b − a, |d| = 1). The
+ * function is a convex quadratic, so the minimum is the interior stationary point when it is
+ * feasible, otherwise the best of the three boundary cases (s = 0, s = 1, t = 0).
+ */
+export function raySegmentDistance(
+  ray: Ray3,
+  a: Vec3,
+  b: Vec3,
+): { readonly distance: number; readonly t: number } {
+  const d = ray.direction;
+  const e = subtract3(b, a);
+  const r = subtract3(ray.origin, a);
+  const ee = dot3(e, e);
+  const de = dot3(d, e);
+  const dr = dot3(d, r);
+  const er = dot3(e, r);
+  const candidates: [number, number][] = [
+    [Math.max(0, -dr), 0],
+    [Math.max(0, de - dr), 1],
+    [0, ee > 1e-12 ? clamp01(er / ee) : 0],
+  ];
+  const denominator = ee - de * de;
+  if (denominator > 1e-12) {
+    const s = (er - dr * de) / denominator;
+    const t = s * de - dr;
+    if (s >= 0 && s <= 1 && t >= 0) {
+      candidates.push([t, s]);
+    }
+  }
+  let best = { distance: Infinity, t: 0 };
+  for (const [t, s] of candidates) {
+    const distance = distance3(pointOnRay(ray, t), addScaled3(a, e, s));
+    if (distance < best.distance) {
+      best = { distance, t };
+    }
+  }
+  return best;
+}
+
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));

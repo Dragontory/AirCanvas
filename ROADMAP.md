@@ -8,9 +8,9 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 
 | Field              | Value                                                              |
 | ------------------ | ------------------------------------------------------------------ |
-| Current iteration  | **8 of 11 — complete**, awaiting review                            |
-| Next iteration     | 9 — Spatial (3D) drawing mode                                      |
-| Approx. completion | ~73%                                                               |
+| Current iteration  | **9 of 11 — complete**, awaiting review                            |
+| Next iteration     | 10 — Replay and timelapse, settings, calibration                   |
+| Approx. completion | ~82%                                                               |
 | Last updated       | 2026-12-14                                                         |
 | Quality gate       | `npm run check` (typecheck, lint, format, tests) + `npm run build` |
 
@@ -34,8 +34,8 @@ the next iteration, then [`docs/architecture.md`](docs/architecture.md).
 | 6   | Radial menu and two-handed interaction           | ✅ Complete |
 | 7   | Layers, projects, persistence and export         | ✅ Complete |
 | 8   | AR drawing mode and smart shape recognition      | ✅ Complete |
-| 9   | Spatial (3D) drawing mode                        | ⏳ Next     |
-| 10  | Replay and timelapse, settings, calibration      | Planned     |
+| 9   | Spatial (3D) drawing mode                        | ✅ Complete |
+| 10  | Replay and timelapse, settings, calibration      | ⏳ Next     |
 | 11  | Performance instrumentation, Python lab, release | Planned     |
 
 ---
@@ -300,13 +300,51 @@ v2 validates the mode strictly. `switchDrawingMode` (`src/app/drawingModeActions
 untouched and give the 3D scene its own document, history and export (GLB). Hand input already
 exposes the cursor and gesture events independently of the 2D engine.
 
-## 9. Spatial (3D) drawing mode
+## 9. Spatial (3D) drawing mode ✅
 
-- [ ] React Three Fiber scene: grid, axes, orbit/pan/zoom, view presets, reset
-- [ ] 3D brush cursor; strokes as smooth tubes
-- [ ] Controllable depth: non-dominant hand depth control and mouse-wheel fallback (no fake metric depth)
-- [ ] GLB export
-- [ ] `docs/spatial-drawing.md`
+**Goal:** draw something recognisable in three dimensions with controllable depth, and turn it
+around afterwards.
+
+- [x] Mode selector **Canvas | AR | 3D** (`D`, gesture menu); project format **v3** with a
+      `spatial` block (view, depth, strokes as `[x, y, z, t]`); v2 files open with an empty scene
+- [x] Separate 3D document and engine (`src/spatial/`) with its own undo history (the generic
+      `CommandHistory<D>` is shared with 2D); the 2D drawing is untouched; undo, redo, clear,
+      export, status bar, tool rail and inspector follow the shown mode
+- [x] Plain Three.js renderer, **lazy-loaded** (three chunks, none requested in 2D): ground grid,
+      axes, lights, tubes, 3D cursor with drop line and drawing-plane patch, live stroke built in
+      48-sample chunks; WebGL failure card; a fresh canvas per renderer
+- [x] Orbit camera stored as target/distance/azimuth/elevation: right-drag orbit, middle-drag
+      pan, wheel zoom, `Alt` + wheel turn, seven presets (`1`/`3`/`7`/`5` by physical key), reset,
+      fit, turntable (saved when it stops)
+- [x] **Drawing plane** (vertical facing the heading, flat when looking steeply down/up) at a
+      chosen depth ±10: `Shift` + wheel, `PgUp`/`PgDn`, slider, status-bar stepper, and the
+      **second hand's pinch-and-rise**; depth read per sample, so changing it mid-stroke draws
+      along the line of sight. MediaPipe `z` is not used; palm-size depth deliberately not built
+- [x] Tubes along centripetal Catmull-Rom curves with round caps; diameter = size × 0.01 units;
+      Pen, Marker, whole-stroke Eraser (ray vs tube + 6 px) and Orbit tools
+- [x] Hands in 3D: pinch draws, two fingers erase, fist orbits, both pinches pan/zoom/turn, open
+      palm opens a 3D radial menu (Scene: views, turntable, fit, reset, clear, back to Canvas),
+      both palms + thumbs up clear the 3D scene
+- [x] Export: **GLB** (one PBR mesh per stroke, 0.1 m per unit, `GLTFExporter`, no WebGL needed),
+      3D view PNG 1×/2×, transparent PNG, project file; 3D thumbnails drawn with Canvas 2D
+- [x] Tests: 859 in total (spatial math, plane, engine, input, hands with synthetic gestures,
+      GLB structure, format v3, manager, UI with a fake renderer)
+- [x] Browser verification on SwiftShader WebGL, dev and production builds: a house drawn with
+      the mouse, line-of-sight stroke, views, turntable, eraser, undo, GLB/PNG/project exports,
+      reload; synthetic hand recording played back in 3D (`docs/testing.md`, iteration 9 log)
+- [x] `docs/spatial-drawing.md`
+- [ ] 3D mode with a **physical webcam**: not verified (synthetic recordings only)
+- [ ] 3D mode on a **real GPU**, and its frame rate with large scenes: not measured
+- [ ] GLB opened in an external viewer (Blender etc.): not done; checked by parsing only
+- [ ] Palm-size depth control: not implemented (see `docs/spatial-drawing.md` §2 for why)
+
+Hand-off to iteration 10: the 2D engine's commands and the 3D engine's strokes both keep sample
+timestamps (`t`, ms from the stroke start) and `startedAt`, so a replay can be built from the
+document without a separate event log; the undo history is in memory only. A replay must not
+mutate the project: render into its own canvas from a copy. The settings that exist today live
+in several Zustand stores (editor, tracking, gestures, spatial view) and are **not persisted**
+(only the last opened drawing's id is kept, in `localStorage`); a settings dialog should gather
+and persist them rather than duplicate them.
 
 ## 10. Replay and timelapse, settings, calibration
 
@@ -383,3 +421,11 @@ exposes the cursor and gesture events independently of the 2D engine.
 | 2026-12-14 | New `polygon` shape kind; project format v2 (v1 files open unchanged)    | Triangles and polygons need exact vertices; v1 readers refuse v2 instead of losing shapes    |
 | 2026-12-14 | Thumbs up bound to accept only while a suggestion is shown               | No new mode: drawing gestures keep working, and the gesture has no meaning otherwise         |
 | 2026-12-14 | Dependencies split into a `vendor` chunk                                 | Removes the 500 kB warning; app updates no longer invalidate the cached libraries            |
+| 2026-12-14 | Plain Three.js for 3D, not React Three Fiber                             | One imperative renderer like the 2D one; no per-frame React work; fewer dependencies         |
+| 2026-12-14 | 3D depth chosen with a drawing plane, never read from MediaPipe `z`      | Landmark `z` is wrist-relative, not metric; explicit depth is predictable                    |
+| 2026-12-14 | Depth by wheel, keys, slider and the second hand; no palm-size depth     | Apparent palm size changes with rotation and spread; it would move the plane unasked         |
+| 2026-12-14 | Depth read per sample during a stroke                                    | Lets a stroke go straight into the depth; plane orientation stays fixed for the stroke       |
+| 2026-12-14 | Separate 3D document and history; project format v3                      | 2D engine untouched; v2 readers refuse v3 instead of dropping the 3D scene                   |
+| 2026-12-14 | Three.js lazy-loaded in its own chunks                                   | The 2D studio downloads none of it; no chunk-size warning                                    |
+| 2026-12-14 | A fresh `<canvas>` for every 3D renderer                                 | A WebGL context lost on dispose cannot be reused (blank view under React's double mount)     |
+| 2026-12-14 | GLB at 0.1 m per scene unit                                              | The 20-unit grid becomes 2 m: drawings open at a sensible size in model viewers              |

@@ -15,6 +15,9 @@ import type { GridStyle } from '../render/background';
 import { DRAWING_MODES, type DrawingMode } from '../state/drawingMode';
 import { normalizeHexColor } from '../utils/color';
 import { clampZoom } from '../view/viewTransform';
+import { clampDepth } from '../spatial/drawingPlane';
+import { DEFAULT_ORBIT_VIEW, normalizeOrbitView, type OrbitView } from '../spatial/orbitView';
+import { MAX_SPATIAL_WIDTH, type SpatialPoint, type SpatialStroke } from '../spatial/types';
 
 /**
  * The AirCanvas project file: a versioned JSON document holding everything needed to rebuild a
@@ -25,7 +28,7 @@ import { clampZoom } from '../view/viewTransform';
  * damaged file. See docs/project-format.md for the specification.
  */
 export const PROJECT_FORMAT = 'aircanvas/project';
-export const PROJECT_VERSION = 2;
+export const PROJECT_VERSION = 3;
 export const PROJECT_FILE_EXTENSION = '.aircanvas.json';
 export const PROJECT_MIME_TYPE = 'application/json';
 
@@ -48,9 +51,20 @@ export interface ProjectCanvasSettings {
   /** The custom background colour (kept even while another preset is chosen). */
   readonly customBackground: string;
   readonly grid: GridStyle;
-  /** Canvas or AR (camera background). Added in format version 2; older files open as canvas. */
+  /**
+   * Canvas, AR (camera background; version 2) or 3D (version 3). Older files open as canvas.
+   */
   readonly mode: DrawingMode;
 }
+
+/** The 3D scene (format version 3). Files without one open with an empty scene. */
+export interface ProjectSpatial {
+  readonly view: OrbitView;
+  readonly depth: number;
+  readonly strokes: readonly SpatialStroke[];
+}
+
+export const EMPTY_SPATIAL: ProjectSpatial = { view: DEFAULT_ORBIT_VIEW, depth: 0, strokes: [] };
 
 /** A drawing as the application uses it (decoded, validated). */
 export interface Project {
@@ -63,10 +77,11 @@ export interface Project {
   readonly activeLayerId: string;
   readonly layers: readonly Layer[];
   readonly strokes: readonly Stroke[];
+  readonly spatial: ProjectSpatial;
 }
 
 // -----------------------------------------------------------------------------------------------
-// File structure (version 2)
+// File structure (version 3)
 // -----------------------------------------------------------------------------------------------
 
 export interface ProjectFileStroke {
@@ -86,6 +101,28 @@ export interface ProjectFileStroke {
   readonly duration?: number;
 }
 
+export interface ProjectFileSpatialStroke {
+  readonly id: string;
+  readonly color: string;
+  /** Tube diameter in scene units. */
+  readonly width: number;
+  readonly opacity: number;
+  readonly startedAt: number;
+  /** Flat samples `[x, y, z, t, x, y, z, t, …]`. */
+  readonly points: readonly number[];
+}
+
+export interface ProjectFileSpatial {
+  readonly view: {
+    readonly target: { readonly x: number; readonly y: number; readonly z: number };
+    readonly distance: number;
+    readonly azimuth: number;
+    readonly elevation: number;
+  };
+  readonly depth: number;
+  readonly strokes: readonly ProjectFileSpatialStroke[];
+}
+
 export interface ProjectFile {
   readonly format: typeof PROJECT_FORMAT;
   readonly version: typeof PROJECT_VERSION;
@@ -98,6 +135,7 @@ export interface ProjectFile {
   readonly activeLayerId: string;
   readonly layers: readonly Layer[];
   readonly strokes: readonly ProjectFileStroke[];
+  readonly spatial: ProjectFileSpatial;
 }
 
 export const GENERATOR = 'AirCanvas';
@@ -156,6 +194,24 @@ function encodeStroke(stroke: Stroke): ProjectFileStroke {
   return { ...base, points };
 }
 
+/** Scene coordinates keep 1/1000 unit (about a tenth of a pixel at the default distance). */
+const roundXYZ = (value: number): number => round(value, 3);
+
+function encodeSpatialStroke(stroke: SpatialStroke): ProjectFileSpatialStroke {
+  const points: number[] = [];
+  for (const point of stroke.points) {
+    points.push(roundXYZ(point.x), roundXYZ(point.y), roundXYZ(point.z), round(point.t, 1));
+  }
+  return {
+    id: stroke.id,
+    color: stroke.color,
+    width: round(stroke.width, 4),
+    opacity: round(stroke.opacity, 3),
+    startedAt: Math.round(stroke.startedAt),
+    points,
+  };
+}
+
 /** Converts a project to its file structure (version {@link PROJECT_VERSION}). */
 export function encodeProject(project: Project): ProjectFile {
   return {
@@ -187,6 +243,20 @@ export function encodeProject(project: Project): ProjectFile {
       opacity: round(layer.opacity, 3),
     })),
     strokes: project.strokes.map(encodeStroke),
+    spatial: {
+      view: {
+        target: {
+          x: roundXYZ(project.spatial.view.target.x),
+          y: roundXYZ(project.spatial.view.target.y),
+          z: roundXYZ(project.spatial.view.target.z),
+        },
+        distance: project.spatial.view.distance,
+        azimuth: project.spatial.view.azimuth,
+        elevation: project.spatial.view.elevation,
+      },
+      depth: project.spatial.depth,
+      strokes: project.spatial.strokes.map(encodeSpatialStroke),
+    },
   };
 }
 
@@ -197,13 +267,19 @@ export function encodeProject(project: Project): ProjectFile {
  */
 export function serializeProject(project: Project): string {
   const file = encodeProject(project);
-  const { layers, strokes, ...header } = file;
+  const { layers, strokes, spatial, ...header } = file;
   const headerJson = JSON.stringify(header, null, 2);
-  const list = (items: readonly unknown[]): string =>
+  const list = (items: readonly unknown[], indent = '  '): string =>
     items.length === 0
       ? '[]'
-      : `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]`;
-  return `${headerJson.slice(0, -2)},\n  "layers": ${list(layers)},\n  "strokes": ${list(strokes)}\n}\n`;
+      : `[\n${items.map((item) => `${indent}  ${JSON.stringify(item)}`).join(',\n')}\n${indent}]`;
+  const spatialJson =
+    `{\n    "view": ${JSON.stringify(spatial.view)},\n    "depth": ${JSON.stringify(spatial.depth)},` +
+    `\n    "strokes": ${list(spatial.strokes, '    ')}\n  }`;
+  return (
+    `${headerJson.slice(0, -2)},\n  "layers": ${list(layers)},\n  "strokes": ${list(strokes)},` +
+    `\n  "spatial": ${spatialJson}\n}\n`
+  );
 }
 
 // -----------------------------------------------------------------------------------------------
@@ -238,9 +314,13 @@ export type ProjectMigration = (data: JsonObject) => JsonObject;
  *   `canvas.mode` (canvas or AR). Both are additions, so version 1 data is already valid
  *   version 2 data; the version number still changes so that version 1 readers refuse files
  *   that may contain polygons, instead of failing on them stroke by stroke.
+ * - 2 → 3: version 3 added the 3D scene (`spatial`: camera, drawing depth, tube strokes) and the
+ *   `3d` mode. Files without a scene open with an empty one, so no data changes; older readers
+ *   refuse version 3 rather than silently dropping 3D strokes.
  */
 export const PROJECT_MIGRATIONS: Readonly<Record<number, ProjectMigration>> = {
   1: (data) => data,
+  2: (data) => data,
 };
 
 /** Brings data of any supported version up to `current` by applying migrations in sequence. */
@@ -598,6 +678,140 @@ function readView(value: unknown, issues: Issues): Similarity {
   return { scale: clampZoom(value.scale), rotation: value.rotation, tx: value.tx, ty: value.ty };
 }
 
+function readSpatialPoints(value: unknown, path: string, issues: Issues): SpatialPoint[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length % 4 !== 0) {
+    issues.add(path, 'expected a non-empty list of [x, y, z, t] numbers (a multiple of 4)');
+    return null;
+  }
+  const points: SpatialPoint[] = [];
+  for (let index = 0; index < value.length; index += 4) {
+    const [x, y, z, t] = value.slice(index, index + 4) as unknown[];
+    if (!finite(x) || !finite(y) || !finite(z) || !finite(t)) {
+      issues.add(`${path}[${index / 4}]`, 'sample values must be finite numbers');
+      return null;
+    }
+    points.push({ x, y, z, t });
+  }
+  return points;
+}
+
+function readSpatialStroke(value: unknown, path: string, issues: Issues): SpatialStroke | null {
+  if (!isObject(value)) {
+    issues.add(path, 'expected an object');
+    return null;
+  }
+  const before = issues.list.length;
+  const { id, color, width, opacity, startedAt } = value;
+  if (typeof id !== 'string' || id.length === 0) {
+    issues.add(`${path}.id`, 'expected a non-empty string');
+  }
+  const normalizedColor = typeof color === 'string' ? normalizeHexColor(color) : null;
+  if (normalizedColor === null) {
+    issues.add(`${path}.color`, 'expected a hex colour such as "#e8655a"');
+  }
+  if (!finite(width) || width <= 0 || width > MAX_SPATIAL_WIDTH) {
+    issues.add(`${path}.width`, `expected a number in (0, ${MAX_SPATIAL_WIDTH}]`);
+  }
+  if (!finite(opacity) || opacity <= 0 || opacity > 1) {
+    issues.add(`${path}.opacity`, 'expected a number in (0, 1]');
+  }
+  if (!finite(startedAt) || startedAt < 0) {
+    issues.add(`${path}.startedAt`, 'expected a timestamp in milliseconds');
+  }
+  const points = readSpatialPoints(value.points, `${path}.points`, issues);
+  if (issues.list.length > before || points === null) {
+    return null;
+  }
+  return {
+    id: id as string,
+    color: normalizedColor!,
+    width: width as number,
+    opacity: opacity as number,
+    startedAt: startedAt as number,
+    points,
+  };
+}
+
+function readOrbitView(value: unknown, issues: Issues): OrbitView {
+  if (value === undefined) {
+    return DEFAULT_ORBIT_VIEW;
+  }
+  const target = isObject(value) ? value.target : undefined;
+  if (
+    !isObject(value) ||
+    !isObject(target) ||
+    !finite(target.x) ||
+    !finite(target.y) ||
+    !finite(target.z) ||
+    !finite(value.distance) ||
+    value.distance <= 0 ||
+    !finite(value.azimuth) ||
+    !finite(value.elevation)
+  ) {
+    issues.add(
+      'spatial.view',
+      'expected { target: { x, y, z }, distance > 0, azimuth, elevation } numbers',
+    );
+    return DEFAULT_ORBIT_VIEW;
+  }
+  return normalizeOrbitView({
+    target: { x: target.x, y: target.y, z: target.z },
+    distance: value.distance,
+    azimuth: value.azimuth,
+    elevation: value.elevation,
+  });
+}
+
+/** Reads the 3D scene; `pointBudget` is what the 2D strokes left of the sample limit. */
+function readSpatial(value: unknown, issues: Issues, pointBudget: number): ProjectSpatial {
+  if (value === undefined) {
+    return EMPTY_SPATIAL;
+  }
+  if (!isObject(value)) {
+    issues.add('spatial', 'expected an object');
+    return EMPTY_SPATIAL;
+  }
+  const view = readOrbitView(value.view, issues);
+  const rawDepth = value.depth ?? 0;
+  if (!finite(rawDepth)) {
+    issues.add('spatial.depth', 'expected a number');
+  }
+  const depth = finite(rawDepth) ? clampDepth(rawDepth) : 0;
+  const strokes: SpatialStroke[] = [];
+  const list = value.strokes ?? [];
+  if (!Array.isArray(list)) {
+    issues.add('spatial.strokes', 'expected a list of strokes');
+  } else if (list.length > PROJECT_LIMITS.maxStrokes) {
+    issues.add('spatial.strokes', `at most ${PROJECT_LIMITS.maxStrokes} strokes are supported`);
+  } else {
+    const ids = new Set<string>();
+    let pointTotal = 0;
+    for (const [index, entry] of (list as unknown[]).entries()) {
+      const path = `spatial.strokes[${index}]`;
+      if (issues.full) {
+        issues.add(path, 'not checked');
+        break;
+      }
+      const stroke = readSpatialStroke(entry, path, issues);
+      if (stroke === null) {
+        continue;
+      }
+      if (ids.has(stroke.id)) {
+        issues.add(`${path}.id`, `duplicate stroke id ${JSON.stringify(stroke.id)}`);
+        continue;
+      }
+      pointTotal += stroke.points.length;
+      if (pointTotal > pointBudget) {
+        issues.add('spatial.strokes', `more than ${PROJECT_LIMITS.maxPoints} samples in total`);
+        break;
+      }
+      ids.add(stroke.id);
+      strokes.push(stroke);
+    }
+  }
+  return { view, depth, strokes };
+}
+
 /**
  * Validates and decodes parsed JSON as a project, migrating older versions. Throws a
  * {@link ProjectFormatError} that names every problem found (up to {@link MAX_REPORTED_ISSUES}).
@@ -637,13 +851,13 @@ export function parseProject(input: unknown, now: Date = new Date()): Project {
   const { layers, ids: layerIds } = readLayers(data.layers, issues);
 
   const strokes: Stroke[] = [];
+  let pointTotal = 0;
   if (!Array.isArray(data.strokes)) {
     issues.add('strokes', 'expected a list of strokes');
   } else if (data.strokes.length > PROJECT_LIMITS.maxStrokes) {
     issues.add('strokes', `at most ${PROJECT_LIMITS.maxStrokes} strokes are supported`);
   } else {
     const ids = new Set<string>();
-    let pointTotal = 0;
     for (const [index, entry] of (data.strokes as unknown[]).entries()) {
       if (issues.full) {
         issues.add(`strokes[${index}]`, 'not checked');
@@ -666,13 +880,24 @@ export function parseProject(input: unknown, now: Date = new Date()): Project {
       strokes.push(stroke);
     }
   }
+  const spatial = readSpatial(data.spatial, issues, PROJECT_LIMITS.maxPoints - pointTotal);
   issues.throwIfAny();
 
   const active =
     typeof data.activeLayerId === 'string' && layerIds.has(data.activeLayerId)
       ? data.activeLayerId
       : layers.at(-1)!.id;
-  return { name, createdAt, modifiedAt, canvas, view, activeLayerId: active, layers, strokes };
+  return {
+    name,
+    createdAt,
+    modifiedAt,
+    canvas,
+    view,
+    activeLayerId: active,
+    layers,
+    strokes,
+    spatial,
+  };
 }
 
 /** Parses JSON text as a project, explaining syntax errors in plain language. */

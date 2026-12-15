@@ -64,6 +64,31 @@ function sampleProject(overrides: Partial<Project> = {}): Project {
         points: [],
       }),
     ],
+    spatial: {
+      view: { target: { x: 1, y: 2.5, z: -0.75 }, distance: 9, azimuth: 0.5, elevation: 0.25 },
+      depth: 1.25,
+      strokes: [
+        {
+          id: 'tube',
+          color: '#5aa9f5',
+          width: 0.04,
+          opacity: 1,
+          startedAt: 1765706290511,
+          points: [
+            { x: 0, y: 1, z: 0, t: 0 },
+            { x: 0.5, y: 1.25, z: -0.125, t: 16.7 },
+          ],
+        },
+        {
+          id: 'ball',
+          color: '#f26b5b',
+          width: 0.3,
+          opacity: 0.5,
+          startedAt: 1765706291000,
+          points: [{ x: -2, y: 0, z: 3, t: 0 }],
+        },
+      ],
+    },
     ...overrides,
   };
 }
@@ -103,6 +128,31 @@ describe('project format', () => {
       );
       const [freehand] = restored.strokes;
       expect(freehand).toEqual(project.strokes[0]);
+      expect(restored.spatial).toEqual(project.spatial);
+    });
+
+    it('rounds 3D samples to 1/1000 unit, and re-serialising is lossless', () => {
+      const project = sampleProject({
+        spatial: {
+          view: sampleProject().spatial.view,
+          depth: 0,
+          strokes: [
+            {
+              id: 'r',
+              color: '#ffffff',
+              width: 0.123456,
+              opacity: 1,
+              startedAt: 0,
+              points: [{ x: 1.23456, y: -0.0000001, z: 2.0004, t: 16.66666 }],
+            },
+          ],
+        },
+      });
+      const json = serializeProject(project);
+      const restored = parseProjectJson(json, NOW);
+      expect(restored.spatial.strokes[0]!.points[0]).toEqual({ x: 1.235, y: 0, z: 2, t: 16.7 });
+      expect(restored.spatial.strokes[0]!.width).toBe(0.1235);
+      expect(serializeProject(restored)).toBe(json);
     });
 
     it('stores shapes exactly and rebuilds their outline on load', () => {
@@ -133,6 +183,8 @@ describe('project format', () => {
       expect(lines[0]).toBe('{');
       expect(lines).toContain(`  "format": "${PROJECT_FORMAT}",`);
       expect(lines.filter((line) => line.startsWith('    {"id":'))).toHaveLength(7);
+      expect(lines.filter((line) => line.startsWith('      {"id":'))).toHaveLength(2);
+      expect(lines).toContain('  "spatial": {');
       expect(() => JSON.parse(json) as unknown).not.toThrow();
     });
 
@@ -296,9 +348,31 @@ describe('project format', () => {
         file.canvas = { background: 'dark', grid: 'dots', mode: 'vr' };
       });
       expect(error.issues).toEqual([
-        'canvas.mode: expected one of canvas, ar',
+        'canvas.mode: expected one of canvas, ar, 3d',
         'strokes[3].shape.points[1]: expected { "x": number, "y": number }',
         'strokes[4].shape.points: expected 3 to 64 points',
+      ]);
+    });
+
+    it('reports invalid 3D scenes with their paths', () => {
+      const error = importError((file) => {
+        const spatial = file.spatial as Record<string, unknown>;
+        spatial.view = { target: { x: 0, y: 0 }, distance: 5, azimuth: 0, elevation: 0 };
+        spatial.depth = 'far';
+        spatial.strokes = [
+          { id: 'a', color: '#fff', width: 0.1, opacity: 1, startedAt: 0, points: [0, 0, 0] },
+          { id: 'b', color: 'red', width: 5, opacity: 1, startedAt: 0, points: [0, 0, 0, 0] },
+          { id: 'c', color: '#ffffff', width: 0.1, opacity: 1, startedAt: 0, points: [0, 0, 0, 0] },
+          { id: 'c', color: '#ffffff', width: 0.1, opacity: 1, startedAt: 0, points: [1, 0, 0, 0] },
+        ];
+      });
+      expect(error.issues).toEqual([
+        'spatial.view: expected { target: { x, y, z }, distance > 0, azimuth, elevation } numbers',
+        'spatial.depth: expected a number',
+        'spatial.strokes[0].points: expected a non-empty list of [x, y, z, t] numbers (a multiple of 4)',
+        'spatial.strokes[1].color: expected a hex colour such as "#e8655a"',
+        'spatial.strokes[1].width: expected a number in (0, 2]',
+        'spatial.strokes[3].id: duplicate stroke id "c"',
       ]);
     });
 
@@ -333,7 +407,18 @@ describe('project format', () => {
       expect(project.strokes.map((stroke) => stroke.id)).toEqual(['a', 'b', 'c', 'd']);
       // Saving again writes the current version.
       expect(JSON.parse(serializeProject(project))).toMatchObject({ version: PROJECT_VERSION });
-      expect(PROJECT_VERSION).toBe(2);
+      expect(PROJECT_VERSION).toBe(3);
+    });
+
+    it('opens version 2 files (no 3D scene) with an empty scene and the default camera', () => {
+      const file = JSON.parse(serializeProject(sampleProject())) as Record<string, unknown>;
+      file.version = 2;
+      delete file.spatial;
+      const project = parseProject(file, NOW);
+      expect(project.spatial.strokes).toEqual([]);
+      expect(project.spatial.depth).toBe(0);
+      expect(project.spatial.view.distance).toBeGreaterThan(0);
+      expect(project.strokes).toHaveLength(5);
     });
 
     it('applies migrations in sequence up to the current version', () => {

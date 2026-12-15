@@ -4,9 +4,9 @@ import type { DrawingMode } from '../state/drawingMode';
 import type { HandTrackingSession } from '../tracking/handTrackingSession';
 
 /**
- * Switches between Canvas and AR mode. Choosing AR starts the camera (it shows the camera image),
- * unless a recording is playing or the camera is already starting. A drawing *opened* in AR mode
- * does not start the camera by itself: the canvas asks first.
+ * Switches the drawing mode (Canvas, AR or 3D). Choosing AR starts the camera (it shows the
+ * camera image), unless a recording is playing or the camera is already starting. A drawing
+ * *opened* in AR mode does not start the camera by itself: the canvas asks first.
  */
 export function switchDrawingMode(mode: DrawingMode, tracking: HandTrackingSession): void {
   useEditorStore.getState().setMode(mode);
@@ -20,6 +20,11 @@ export function switchDrawingMode(mode: DrawingMode, tracking: HandTrackingSessi
 
 export function toggleDrawingMode(tracking: HandTrackingSession): void {
   switchDrawingMode(useEditorStore.getState().mode === 'ar' ? 'canvas' : 'ar', tracking);
+}
+
+/** Switches into 3D mode, or from it back to the canvas. */
+export function toggleSpatialMode(tracking: HandTrackingSession): void {
+  switchDrawingMode(useEditorStore.getState().mode === '3d' ? 'canvas' : '3d', tracking);
 }
 
 /** Freezes or resumes the AR camera image. Does nothing outside AR mode. */

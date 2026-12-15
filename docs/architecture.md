@@ -69,6 +69,8 @@ flowchart LR
       Projects["Project manager<br/>autosave · recovery · import · export"]
       Shapes["Shape suggestions<br/>recogniser · preview · accept"]
       AR["AR mode<br/>view lock · backdrop video · freeze"]
+      Spatial["3D mode<br/>spatial engine · orbit camera · drawing plane"]
+      Three["Three.js renderer<br/>(lazy chunk) tubes · grid · cursor"]
     end
     subgraph Worker["Web Worker"]
       Tracker["MediaPipe Hand Landmarker<br/>WASM (CPU) or WebGL (GPU)"]
@@ -76,7 +78,7 @@ flowchart LR
     Camera["Camera (getUserMedia)"]
   end
   Storage[("IndexedDB<br/>drawings + thumbnails")]
-  Files[["Downloads<br/>PNG · SVG · project JSON"]]
+  Files[["Downloads<br/>PNG · SVG · GLB · project JSON"]]
 
   Pointer --> Engine
   Hands --> Engine
@@ -103,6 +105,11 @@ flowchart LR
   Store -- "mode" --> AR
   AR -- "lock / unlock" --> View
   Camera -- "MediaStream" --> AR
+  Pointer --> Spatial
+  Hands -- "3D sessions · depth" --> Spatial
+  Spatial -- "strokes · view · cursor" --> Three
+  Spatial -- "changes" --> Projects
+  Three -- "GLB · view PNG" --> Files
 ```
 
 ## 4. Module boundaries
@@ -151,6 +158,10 @@ src/
                signal/ (RDP) and engine/ types; no DOM, no React.
   ar/          AR mode: frame geometry (pure), the view-lock controller, the freeze store and video
                registry, composite export. No React.
+  spatial/     3D mode: orbit camera and drawing plane (pure), the 3D document and SpatialEngine
+               (history shared with engine/), tool sessions, pointer/wheel input, hand options,
+               the view store, the Canvas 2D thumbnail. three/ is the only folder that imports
+               Three.js (renderer, tube meshes, GLB export) and is loaded on demand. No React.
   hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, page lifecycle → saving).
   app/         Composition root: App, engine/project/tracking contexts, keyboard shortcut table,
                the hand menu tree.
@@ -183,6 +194,14 @@ Dependency rules:
 - `recognition/` never edits the document itself: `ShapeSuggestions` offers a result and, when
   accepted, calls `engine.convertToShape`, one undoable command. Tool sessions report committed
   strokes through `onStrokeCommitted`, so mouse and hand strokes are analysed the same way.
+- 3D mode adds a second document instead of changing the first: `SpatialEngine` has its own
+  strokes and history (the generic `CommandHistory<D>` of `engine/history.ts`), and the 2D
+  engine and renderer are untouched. Its tool sessions implement the same `ToolSession`
+  interface, so `HandInputController` drives them through three optional seams
+  (`startSession`, `beginTwoHand`, `adjust`). UI code that must follow the mode (undo, clear,
+  export, status) asks `useModeHistory()` or checks `mode === '3d'`. Components never import
+  `three`: the viewport receives a `SpatialRenderer` from a factory (`loadThreeRenderer`
+  imports `spatial/three/threeRenderer` dynamically), and tests pass a fake one.
 - AR mode changes no engine or renderer code paths: the renderer gets a transparent background,
   `viewStore` is locked by `ar/arMode.ts`, and the camera image is a `<video>` element behind
   the canvas. Hand input receives the image's screen rectangle (`HandMapping.imageRect`).
@@ -215,6 +234,9 @@ Dependency rules:
 | Two-hand transform anchor, brush-size anchor                     | `HandInputController`                                                     | Gesture-local; the view itself stays in `viewStore`                          |
 | Radial menu (open level, target), clear prompt                   | `RadialMenuController.state`, `HandInputController.prompt` (`LiveValue`s) | Change at UI rate; React renders them via `useLiveValue`                     |
 | Gesture guide open                                               | `editorStore`                                                             | UI state toggled by the top bar and `G`                                      |
+| 3D strokes, 3D history, live 3D stroke, erase marks              | `SpatialEngine` (snapshot + `onLiveChange`, like `DrawingEngine`)         | Separate document; the 2D engine is never touched by 3D mode                 |
+| Orbit camera, drawing depth, turntable, grid/axes/plane toggles  | `spatialStore` (view and depth also saved in the project)                 | Changes at input rate; the renderer subscribes imperatively                  |
+| 3D cursor, active 3D renderer                                    | `SpatialRenderer.setCursor`, `activeSpatialRenderer` (`LiveValue`)        | Pointer rate; export reads the renderer for view snapshots                   |
 
 The engine exposes two notification channels on purpose:
 
@@ -250,7 +272,9 @@ See [`drawing-engine.md`](drawing-engine.md) for details. In summary:
 
 See [`project-format.md`](project-format.md). The `ProjectManager` listens to the engine
 (strokes and layers), the editor store (name, background, grid, drawing mode) and the view store
-(the drawing's own view: the remembered canvas view while AR mode has the view locked). Each change
+(the drawing's own view: the remembered canvas view while AR mode has the view locked), and to
+the 3D engine and `spatialStore` (3D strokes, camera and depth; a turning turntable is saved
+once it stops). Each change
 schedules an autosave 1 s later (at most 8 s while edits continue); the page lifecycle hook
 saves on tab hide and close. Files and the database share one versioned JSON format that is
 validated on every read, so damaged data is reported, never loaded. Exports reuse the renderer's
@@ -305,11 +329,11 @@ sequenceDiagram
 | Concern       | Choice                                       | Notes                                                        |
 | ------------- | -------------------------------------------- | ------------------------------------------------------------ |
 | UI            | React 19, TypeScript 6 (strict)              | TS 7 is incompatible with `typescript-eslint` 8.x at present |
-| Build         | Vite 8                                       | Fast HMR; static output; `node_modules` in a `vendor` chunk  |
+| Build         | Vite 8                                       | Static output; `vendor` chunk, Three.js in lazy chunks       |
 | Styling       | Tailwind CSS 4 with design tokens            | Tokens in `src/index.css` (`@theme`)                         |
 | State         | Zustand 5                                    | Selector subscriptions; actions usable outside React         |
 | Icons / font  | Lucide React, Inter (bundled)                | No CDN requests, so it works offline                         |
 | 2D rendering  | Canvas 2D                                    | Vector model, raster cache                                   |
 | Tests         | Vitest 5, Testing Library, jsdom             | Canvas stubbed with a recording context                      |
 | Hand tracking | MediaPipe Tasks Vision 1.4.0 in a Web Worker | Apache-2.0; model and WASM served locally                    |
-| 3D            | Three.js / React Three Fiber _(iteration 9)_ |                                                              |
+| 3D            | Three.js 0.187 (plain, no React Three Fiber) | One imperative renderer, like the 2D one; lazy-loaded chunks |

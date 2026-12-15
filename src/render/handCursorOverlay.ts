@@ -37,8 +37,8 @@ export function cursorHint(cursor: HandCanvasCursor): string | null {
   if (cursor.state === 'tracking-lost') {
     return 'Tracking lost';
   }
-  if (cursor.state === 'adjusting' && cursor.size !== null) {
-    return `Brush size ${cursor.size} px`;
+  if (cursor.state === 'adjusting' && cursor.adjustHint !== null) {
+    return cursor.adjustHint;
   }
   if (cursor.hold !== null) {
     return HOLD_HINTS[cursor.hold.kind] ?? null;

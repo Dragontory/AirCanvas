@@ -1,3 +1,4 @@
+import type { ViewPreset } from '../spatial/orbitView';
 import type { ToolId } from '../state/tools';
 
 export type ShortcutAction =
@@ -21,6 +22,10 @@ export type ShortcutAction =
   | { readonly type: 'toggle-camera' }
   | { readonly type: 'toggle-ar' }
   | { readonly type: 'toggle-ar-freeze' }
+  | { readonly type: 'toggle-3d' }
+  | { readonly type: 'spatial-depth'; readonly direction: 1 | -1 }
+  | { readonly type: 'spatial-preset'; readonly preset: ViewPreset }
+  | { readonly type: 'toggle-turntable' }
   | { readonly type: 'toggle-gesture-guide' }
   | { readonly type: 'save' }
   | { readonly type: 'show-projects' }
@@ -43,7 +48,7 @@ export interface KeyChord {
   readonly anyShift?: boolean;
 }
 
-export type ShortcutGroup = 'File' | 'Tools' | 'Edit' | 'View' | 'Camera';
+export type ShortcutGroup = 'File' | 'Tools' | 'Edit' | 'View' | 'Camera' | '3D';
 
 /** The fields of `KeyboardEvent` that shortcut matching depends on. */
 export interface KeyInput {
@@ -88,6 +93,26 @@ function toolBinding(tool: ToolId, key: string, description: string): ShortcutBi
     chords: [{ key }],
     description,
     group: 'Tools',
+  };
+}
+
+function presetBinding(preset: ViewPreset, key: string): ShortcutBinding {
+  const names: Readonly<Partial<Record<ViewPreset, string>>> = {
+    front: 'front',
+    right: 'right side',
+    top: 'top',
+    perspective: 'three-quarter angle',
+  };
+  return {
+    id: `view-${preset}`,
+    action: { type: 'spatial-preset', preset },
+    // By physical key, so layouts whose digits need Shift (AZERTY) work; numpad as in 3D apps.
+    chords: [
+      { key, code: `Digit${key}` },
+      { key, code: `Numpad${key}` },
+    ],
+    description: `View from the ${names[preset] ?? preset}`,
+    group: '3D',
   };
 }
 
@@ -311,6 +336,40 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     description: 'Show or hide the gesture guide',
     group: 'Camera',
   },
+  {
+    id: 'toggle-3d',
+    action: { type: 'toggle-3d' },
+    chords: [{ key: 'd' }],
+    description: 'Switch between Canvas and 3D mode',
+    group: '3D',
+  },
+  {
+    id: 'depth-farther',
+    action: { type: 'spatial-depth', direction: 1 },
+    chords: [{ key: 'pageup' }],
+    description: 'Move the drawing plane farther away (also Shift + scroll)',
+    group: '3D',
+    repeatable: true,
+  },
+  {
+    id: 'depth-nearer',
+    action: { type: 'spatial-depth', direction: -1 },
+    chords: [{ key: 'pagedown' }],
+    description: 'Move the drawing plane nearer',
+    group: '3D',
+    repeatable: true,
+  },
+  presetBinding('front', '1'),
+  presetBinding('right', '3'),
+  presetBinding('top', '7'),
+  presetBinding('perspective', '5'),
+  {
+    id: 'toggle-turntable',
+    action: { type: 'toggle-turntable' },
+    chords: [{ key: 't' }],
+    description: 'Turn the scene slowly (turntable)',
+    group: '3D',
+  },
 ];
 
 export function chordMatches(chord: KeyChord, input: KeyInput): boolean {
@@ -350,6 +409,8 @@ const KEY_LABELS: Readonly<Record<string, { mac: string; other: string }>> = {
   arrowright: { mac: '→', other: '→' },
   arrowup: { mac: '↑', other: '↑' },
   arrowdown: { mac: '↓', other: '↓' },
+  pageup: { mac: 'PgUp', other: 'PgUp' },
+  pagedown: { mac: 'PgDn', other: 'PgDn' },
 };
 
 /** Human-readable key labels for a chord, e.g. `['Ctrl', 'Shift', 'Z']` or `['⌘', '⇧', 'Z']`. */

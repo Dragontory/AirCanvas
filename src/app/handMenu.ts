@@ -14,10 +14,10 @@ import { useEditorStore } from '../state/editorStore';
 import { DEFAULT_PALETTE } from '../state/palette';
 import { viewStore, ZOOM_STEP } from '../state/viewStore';
 import { arStore, canFreezeArVideo } from '../ar/arStore';
-import type { DrawingMode } from '../state/drawingMode';
+import { DRAWING_MODES, DRAWING_MODE_LABELS, type DrawingMode } from '../state/drawingMode';
 
 export interface HandMenuOptions {
-  /** Switches between Canvas and AR mode (AR starts the camera if needed). */
+  /** Switches the drawing mode (AR starts the camera if needed). */
   readonly switchMode?: (mode: DrawingMode) => void;
 }
 
@@ -60,42 +60,89 @@ function dotFor(size: number, steps: readonly number[]): number {
   return Math.round(4 + t * 22);
 }
 
+const editorState = () => useEditorStore.getState();
+
+/** A tool button, active when the tool is selected. */
+export function toolMenuItem(tool: ToolId): MenuItem {
+  return {
+    id: `tool.${tool}`,
+    label: TOOL_LABELS[tool],
+    icon: tool,
+    active: editorState().tool === tool,
+  };
+}
+
+/** The Size submenu: preset sizes of the selected tool (none for tools without a size). */
+export function sizeMenuItems(): readonly MenuItem[] {
+  const { tool, toolSettings } = editorState();
+  if (!isStyledTool(tool)) {
+    return [];
+  }
+  const steps = sizeSteps(tool);
+  const current = toolSettings[tool].size;
+  return steps.map((size) => ({
+    id: `size.${size}`,
+    label: `${size} px`,
+    dot: dotFor(size, steps),
+    active: size === current,
+  }));
+}
+
+/** The Colour submenu: the default palette. */
+export function colorMenuItems(): readonly MenuItem[] {
+  return DEFAULT_PALETTE.map((color) => ({
+    id: `color.${color.hex}`,
+    label: color.name,
+    swatch: color.hex,
+    active: editorState().color === color.hex,
+  }));
+}
+
+/**
+ * Handles the menu items both menus share (tool, size, colour); returns false for others.
+ * Choosing a colour while a tool without colour is selected switches to the pen.
+ */
+export function activateSharedItem(group: string, value: string): boolean {
+  const state = editorState();
+  switch (group) {
+    case 'tool':
+      state.selectTool(value as ToolId);
+      return true;
+    case 'size':
+      state.setToolSize(Number(value));
+      return true;
+    case 'color':
+      state.setColor(value);
+      if (!toolUsesColor(state.tool)) {
+        state.selectTool('pen');
+      }
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Menu items that switch to each of the other drawing modes. */
+export function modeItems(current: DrawingMode): MenuItem[] {
+  return DRAWING_MODES.filter((mode) => mode !== current).map((mode) => ({
+    id: `mode.${mode}`,
+    label: `${DRAWING_MODE_LABELS[mode]} mode`,
+    icon: `mode-${mode}`,
+  }));
+}
+
+/** The mode a `mode.*` item switches to (unknown values: the canvas). */
+export function modeFromItem(value: string): DrawingMode {
+  return DRAWING_MODES.find((mode) => mode === value) ?? 'canvas';
+}
+
 /**
  * The radial menu reachable with an open palm: everything needed to draw, recolour, erase and
  * undo without touching the computer.
  */
 export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions = {}): MenuSource {
-  const editor = () => useEditorStore.getState();
-
-  const toolItem = (tool: ToolId): MenuItem => ({
-    id: `tool.${tool}`,
-    label: TOOL_LABELS[tool],
-    icon: tool,
-    active: editor().tool === tool,
-  });
-
-  const sizeItems = (): readonly MenuItem[] => {
-    const { tool, toolSettings } = editor();
-    if (!isStyledTool(tool)) {
-      return [];
-    }
-    const steps = sizeSteps(tool);
-    const current = toolSettings[tool].size;
-    return steps.map((size) => ({
-      id: `size.${size}`,
-      label: `${size} px`,
-      dot: dotFor(size, steps),
-      active: size === current,
-    }));
-  };
-
-  const colorItems = (): readonly MenuItem[] =>
-    DEFAULT_PALETTE.map((color) => ({
-      id: `color.${color.hex}`,
-      label: color.name,
-      swatch: color.hex,
-      active: editor().color === color.hex,
-    }));
+  const editor = editorState;
+  const toolItem = toolMenuItem;
 
   /** New layer, then the layers top first. Locked or hidden ones cannot take strokes. */
   const layerItems = (): readonly MenuItem[] => {
@@ -119,14 +166,8 @@ export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions =
     ];
   };
 
-  const modeItem = (): MenuItem[] => {
-    if (options.switchMode === undefined) {
-      return [];
-    }
-    return editor().mode === 'ar'
-      ? [{ id: 'mode.canvas', label: 'Canvas mode', icon: 'mode-canvas' }]
-      : [{ id: 'mode.ar', label: 'AR mode', icon: 'mode-ar' }];
-  };
+  const modeItem = (): MenuItem[] =>
+    options.switchMode === undefined ? [] : modeItems(editor().mode);
 
   const canvasItems = (): readonly MenuItem[] => {
     const empty = engine.document.strokes.length === 0;
@@ -170,7 +211,7 @@ export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions =
           label: 'Colour',
           icon: 'color',
           swatch: editor().color,
-          children: colorItems,
+          children: colorMenuItems,
         },
         { id: 'redo', label: 'Redo', icon: 'redo', disabled: !canRedo, keepOpen: true },
         {
@@ -178,7 +219,7 @@ export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions =
           label: 'Size',
           icon: 'size',
           disabled: !isStyledTool(tool),
-          children: sizeItems,
+          children: sizeMenuItems,
         },
         { id: 'canvas', label: 'Canvas', icon: 'canvas', children: canvasItems },
         {
@@ -193,22 +234,11 @@ export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions =
       ];
     },
     activate: (id) => {
-      const [group, value = ''] = id.split(/\.(.*)/s);
-      const state = editor();
+      const [group = '', value = ''] = id.split(/\.(.*)/s);
+      if (activateSharedItem(group, value)) {
+        return;
+      }
       switch (group) {
-        case 'tool':
-          state.selectTool(value as ToolId);
-          return;
-        case 'size':
-          state.setToolSize(Number(value));
-          return;
-        case 'color':
-          state.setColor(value);
-          if (!toolUsesColor(state.tool)) {
-            // Choosing a colour means drawing with it.
-            state.selectTool('pen');
-          }
-          return;
         case 'layers':
           engine.addLayer();
           return;
@@ -229,7 +259,7 @@ export function createHandMenu(engine: DrawingEngine, options: HandMenuOptions =
           }
           return;
         case 'mode':
-          options.switchMode?.(value === 'ar' ? 'ar' : 'canvas');
+          options.switchMode?.(modeFromItem(value));
           return;
         case 'view': {
           const view = viewStore.getState();

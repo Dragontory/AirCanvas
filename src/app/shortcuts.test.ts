@@ -78,7 +78,29 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut(key('!', { shiftKey: true, code: 'Digit1' }))).toEqual({
       type: 'fit-view',
     });
-    expect(resolveShortcut(key('1', { code: 'Digit1' }))).toBeNull();
+    // Without Shift, the digit is a 3D view preset (it does nothing in 2D).
+    expect(resolveShortcut(key('1', { code: 'Digit1' }))).toEqual({
+      type: 'spatial-preset',
+      preset: 'front',
+    });
+  });
+
+  it('maps 3D shortcuts by physical key, including the numpad', () => {
+    expect(resolveShortcut(key('&', { code: 'Digit1' }))).toEqual({
+      type: 'spatial-preset',
+      preset: 'front',
+    });
+    expect(resolveShortcut(key('7', { code: 'Numpad7' }))).toEqual({
+      type: 'spatial-preset',
+      preset: 'top',
+    });
+    expect(resolveShortcut(key('d'))).toEqual({ type: 'toggle-3d' });
+    expect(resolveShortcut(key('t'))).toEqual({ type: 'toggle-turntable' });
+    expect(resolveShortcut(key('PageUp'))).toEqual({ type: 'spatial-depth', direction: 1 });
+    expect(resolveShortcut(key('PageDown', { repeat: true }))).toEqual({
+      type: 'spatial-depth',
+      direction: -1,
+    });
   });
 
   it('zooms with Ctrl/⌘ and = + - _, and resets with 0', () => {

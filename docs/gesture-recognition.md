@@ -365,16 +365,16 @@ press outside it, after 12 s without the highlight changing, or when the hand le
 redo and zoom keep it open, so they can be repeated. Items are buttons, so the menu also works
 with a mouse.
 
-| Item   | Does                                                                                  |
-| ------ | ------------------------------------------------------------------------------------- |
-| Pen    | Selects the pen                                                                       |
-| Colour | Submenu: the 12 palette colours (switches to the pen if the tool does not use colour) |
-| Redo   | Redo (stays open; disabled when unavailable)                                          |
-| Size   | Submenu: six sizes spread logarithmically over the current tool's range               |
-| Canvas | Submenu: zoom in, fit drawing, clear canvas…, reset view, zoom out                    |
-| Tools  | Submenu: pencil, marker, highlighter, line, rectangle, ellipse, select, hand          |
-| Undo   | Undo (stays open; disabled when unavailable)                                          |
-| Eraser | Selects the eraser                                                                    |
+| Item   | Does                                                                                    |
+| ------ | --------------------------------------------------------------------------------------- |
+| Pen    | Selects the pen                                                                         |
+| Colour | Submenu: the 12 palette colours (switches to the pen if the tool does not use colour)   |
+| Redo   | Redo (stays open; disabled when unavailable)                                            |
+| Size   | Submenu: six sizes spread logarithmically over the current tool's range                 |
+| Canvas | Submenu: zoom in, fit drawing, clear canvas…, reset view, zoom out, other modes, layers |
+| Tools  | Submenu: pencil, marker, highlighter, line, rectangle, ellipse, select, hand            |
+| Undo   | Undo (stays open; disabled when unavailable)                                            |
+| Eraser | Selects the eraser                                                                      |
 
 **Clearing.** Both palms open for 1 s (or **Canvas → Clear canvas…** in the menu) shows a
 confirmation card at the top of the canvas, without blocking it. A thumbs up held for 400 ms
@@ -382,7 +382,43 @@ clears; a fist held for 400 ms cancels; the card's buttons work with the mouse. 
 being held fills up as the hold builds. Escape, 10 s without an answer, or the hand leaving
 cancels. Clearing is undoable. An empty canvas shows "Nothing to clear" instead of asking.
 
-## 11. Limitations and what is not yet verified
+## 11. 3D mode
+
+In [3D mode](spatial-drawing.md) the recogniser, state machine and coordinator are unchanged;
+only what the actions do is different. `spatialHandOptions` (`src/spatial/spatialHands.ts`)
+plugs three seams of `HandInputController`: the session a gesture starts, the two-hand
+transform and the second hand's adjustment.
+
+| Gesture                           | Canvas                                 | 3D                                                               |
+| --------------------------------- | -------------------------------------- | ---------------------------------------------------------------- |
+| Pinch                             | Draw with the current tool             | Draw on the drawing plane (Orbit tool: orbit)                    |
+| Two fingers                       | Erase (pixel or stroke mode)           | Erase whole 3D strokes (ray vs tube)                             |
+| Fist                              | Pan                                    | Orbit the camera                                                 |
+| Both hands pinch                  | Pan, zoom, rotate the canvas           | Pan, zoom, turn the camera about the vertical axis               |
+| Other hand pinches, moves up/down | Brush size, ×2 per quarter view height | **Drawing depth**, 2 units per quarter view height, up = farther |
+| Open palm held still              | Radial menu                            | 3D radial menu (Scene submenu instead of Canvas)                 |
+| Both palms, then thumbs up        | Clear the canvas                       | Clear the 3D scene                                               |
+
+- **Depth is never taken from the landmarks.** The drawing hand's cursor is a 2D point (the
+  interaction region maps it onto the viewport, as on the canvas). It becomes a 3D point where
+  the camera ray through it meets the drawing plane. MediaPipe's `z` is relative to the wrist
+  and not metric, so it is ignored. Depth changes only when the other hand pinches and moves,
+  or by keyboard, wheel or slider, and the hand cursor shows the value (`Depth +1.50`).
+- **Two-hand camera** (`twoHandOrbit`, `src/spatial/orbitView.ts`): as on the canvas, the view
+  is computed from the gesture's start, never accumulated. Moving the midpoint of the hands
+  pans in the camera's plane at the target's distance. The distance is divided by the ratio of
+  the hand spans, so spreading zooms in, as touch pinch-zoom does. Twisting the hands turns the
+  azimuth. **Rotate with two hands** off keeps the angle fixed. Below a 40 px starting span the
+  zoom is not applied.
+- **No stroke during a turntable:** drawing, erasing or a two-hand gesture stops the turntable,
+  because the drawing plane turns with the camera.
+- The status bar names the 3D meanings: _Orbiting_ (fist) and _Drawing depth_ (other hand's
+  pinch).
+- Tested with synthetic gesture sequences through the real `HandInputController`
+  (`src/spatial/spatialHands.test.ts`) and with a synthetic landmark recording played back in
+  the browser ([testing.md](testing.md), iteration 9 log). **Not tried with a physical webcam.**
+
+## 12. Limitations and what is not yet verified
 
 - **No physical-camera verification of the gesture engine yet.** The thresholds come from five
   real MediaPipe fixtures (§2) and synthetic hands. None of the fixtures is a real _pinch_. The
@@ -413,7 +449,7 @@ cancels. Clearing is undoable. An empty canvas shows "Nothing to clear" instead 
 - **Lighting, skin tones, gloves, motion blur and hands at the image edge** are untested
   beyond the fixtures. The tracker's own limits apply (see `docs/hand-tracking.md`).
 
-## 12. Tests
+## 13. Tests
 
 | What                                                                                                                                                                                                                                                                                                                                                             | Where                                                      |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -426,6 +462,7 @@ cancels. Clearing is undoable. An empty canvas shows "Nothing to clear" instead 
 | Radial menu: layout, edge clamping, targeting and hysteresis, choice at pinch start, keep-open items, nested levels and back, timeout                                                                                                                                                                                                                            | `src/input/radialMenu.test.ts`, `src/app/handMenu.test.ts` |
 | Session: control published per frame, enable/disable, threshold, **two hands crossing**, dominant hand and hand-over, centre on hand                                                                                                                                                                                                                             | `src/tracking/handTrackingSession.gestures.test.ts`        |
 | Canvas: pinch draws (back-dated, densified), release hook dropped, erase (both modes), fist pans, loss splits strokes, re-arm, stop mid-stroke, shape tool, mouse lock; two-hand transform pins the pinches, grace cancel, **hands crossing**, brush size, menu by hand, fresh pinch after choosing, dismiss on hand loss, clear confirm/cancel/nothing to clear | `src/input/handInput.test.ts`                              |
+| 3D: pinch draws on the plane at the chosen depth, mirrored mapping, tube width, other-hand depth, fist orbit, two-hand zoom, two-finger erase, turntable stop                                                                                                                                                                                                    | `src/spatial/spatialHands.test.ts`                         |
 | UI: pinch draws through the whole app, Gestures panel (incl. drawing hand, rotation, menu hold), guide, hand cards, menu (open by palm, mouse choice, submenu, Escape), clear prompt (cancel, clear)                                                                                                                                                             | `src/app/App.gestures.test.tsx`                            |
 
 The scripted sequences (`src/test/gestureFixtures.ts`) move synthetic hands through poses at

@@ -13,7 +13,11 @@ const TABS: readonly { readonly id: SidePanelTab; readonly label: string }[] = [
 
 /** Right-hand panel with two tabs (WAI-ARIA tabs pattern: arrow keys move between tabs). */
 export function SidePanel() {
-  const tab = useEditorStore((state) => state.sidePanelTab);
+  const spatial = useEditorStore((state) => state.mode === '3d');
+  // The 3D scene has no layers: its Layers tab is hidden (and shows Properties if it was open).
+  const tabs = spatial ? TABS.filter((entry) => entry.id !== 'layers') : TABS;
+  const chosen = useEditorStore((state) => state.sidePanelTab);
+  const tab = spatial && chosen === 'layers' ? 'properties' : chosen;
   const showTab = useEditorStore((state) => state.showSidePanelTab);
   const baseId = useId();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -22,13 +26,13 @@ export function SidePanel() {
     const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
     let next: number | null = null;
     if (event.key in offsets) {
-      next = (index + (offsets[event.key] ?? 0) + TABS.length) % TABS.length;
+      next = (index + (offsets[event.key] ?? 0) + tabs.length) % tabs.length;
     } else if (event.key === 'Home') {
       next = 0;
     } else if (event.key === 'End') {
-      next = TABS.length - 1;
+      next = tabs.length - 1;
     }
-    const target = next === null ? undefined : TABS[next];
+    const target = next === null ? undefined : tabs[next];
     if (next !== null && target !== undefined) {
       event.preventDefault();
       event.stopPropagation();
@@ -47,7 +51,7 @@ export function SidePanel() {
         aria-label="Side panel"
         className="flex h-10 shrink-0 items-end gap-3 border-b border-line px-4"
       >
-        {TABS.map((entry, index) => {
+        {tabs.map((entry, index) => {
           const selected = entry.id === tab;
           return (
             <button

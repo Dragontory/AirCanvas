@@ -1,5 +1,6 @@
 import {
   Aperture,
+  Box,
   CircleDot,
   CornerUpLeft,
   Frame,
@@ -10,11 +11,13 @@ import {
   Play,
   Plus,
   Redo2,
+  Rotate3d,
   RotateCcw,
   Shapes,
   Snowflake,
   Trash2,
   Undo2,
+  View,
   X,
   ZoomIn,
   ZoomOut,
@@ -49,6 +52,10 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   resume: Play,
   'mode-ar': Aperture,
   'mode-canvas': PencilLine,
+  'mode-3d': Box,
+  scene: Box,
+  view: View,
+  turntable: Rotate3d,
 };
 
 interface RadialMenuProps {

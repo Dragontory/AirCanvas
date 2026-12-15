@@ -7,7 +7,7 @@ import { IconButton } from '../ui/IconButton';
 import { Kbd } from '../ui/Kbd';
 import { Modal } from '../ui/Modal';
 
-const GROUPS: readonly ShortcutGroup[] = ['File', 'Tools', 'Edit', 'View', 'Camera'];
+const GROUPS: readonly ShortcutGroup[] = ['File', 'Tools', 'Edit', 'View', 'Camera', '3D'];
 
 export function ShortcutsDialog() {
   const closeDialog = useEditorStore((state) => state.closeDialog);

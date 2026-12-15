@@ -25,6 +25,7 @@ const HOVER: HandCanvasCursor = {
   mode: 'normal',
   secondary: null,
   size: null,
+  adjustHint: null,
 };
 
 function draw(cursor: HandCanvasCursor | null, style: Partial<HandCursorStyle> = {}) {

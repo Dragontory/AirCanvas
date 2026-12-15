@@ -33,6 +33,7 @@ import {
   type InputSample,
   type ToolSession,
   type ToolSessionContext,
+  type ToolSessionStart,
 } from './toolSessions';
 
 /**
@@ -62,8 +63,39 @@ export const NOTICE_MS = 1_500;
 /** The menu item that asks for the clear confirmation (handled here, not by the menu source). */
 export const CLEAR_MENU_ITEM = 'canvas.clear';
 
+/**
+ * What the second hand's pinch-and-move adjusts. `rise` is how far the hand moved up since the
+ * adjustment began, in quarters of the canvas height (negative: down).
+ */
+export interface AdjustTarget {
+  /** The value when the adjustment begins, or null when there is nothing to adjust. */
+  begin(): number | null;
+  apply(start: number, rise: number): void;
+  /** Shown under the cursor while adjusting. */
+  hint(): string | null;
+}
+
+/** Follows two pinching hands from where the gesture started (so nothing accumulates). */
+export type TwoHandUpdate = (points: readonly [Vec2, Vec2], rotate: boolean) => void;
+
 export interface HandInputOptions {
-  readonly context: ToolSessionContext;
+  /**
+   * The 2D drawing and view, for the default sessions and two-hand transform. Without it (3D
+   * mode supplies `startSession` and `beginTwoHand`), those defaults do nothing.
+   */
+  readonly context?: ToolSessionContext;
+  /**
+   * Starts the session for a pinch, two fingers or a fist. Defaults to the 2D tool sessions;
+   * 3D mode supplies its own (strokes on the drawing plane, the 3D eraser, orbiting).
+   */
+  readonly startSession?: (start: ToolSessionStart) => ToolSession | null;
+  /**
+   * Begins a two-hand transform at `start` and returns how to follow the hands. Defaults to
+   * the 2D view (pan, zoom and rotate with both pinch points pinned); null: not available.
+   */
+  readonly beginTwoHand?: (start: readonly [Vec2, Vec2]) => TwoHandUpdate | null;
+  /** What the second hand adjusts. Defaults to the brush size (doubling per quarter height). */
+  readonly adjust?: AdjustTarget;
   /** The tool a pinch acts as (read when the pinch starts). */
   readonly getTool: () => ToolId;
   /** The style of the current tool. */
@@ -73,8 +105,8 @@ export interface HandInputOptions {
   readonly getEraserMode: () => EraserMode;
   /** The canvas element's size in CSS pixels. */
   readonly getViewport: () => Size;
-  /** Replaces the view (two-hand transform). */
-  readonly setView: (view: Similarity) => void;
+  /** Replaces the 2D view (the default two-hand transform). */
+  readonly setView?: (view: Similarity) => void;
   /** The current tool's brush size, or null for tools without one. */
   readonly getBrushSize: () => number | null;
   /** Sets the current tool's brush size (clamped and rounded by the store). */
@@ -125,8 +157,10 @@ export interface HandCanvasCursor {
   readonly busy: boolean;
   /** The other hand, when two are tracked. */
   readonly secondary: { readonly local: Vec2; readonly gripping: boolean } | null;
-  /** The brush size while the second hand adjusts it. */
+  /** The adjusted value (brush size, or depth in 3D) while the second hand adjusts it. */
   readonly size: number | null;
+  /** The hint for the adjustment, e.g. "Brush size 12 px". */
+  readonly adjustHint: string | null;
 }
 
 interface ActiveSession {
@@ -145,13 +179,8 @@ interface ActiveSession {
   tail: Vec2[];
 }
 
-interface Transform {
-  view: Similarity;
-  start: readonly [Vec2, Vec2];
-}
-
 interface Adjust {
-  readonly size: number;
+  readonly value: number;
   readonly y: number;
 }
 
@@ -198,7 +227,7 @@ export class HandInputController {
 
   private readonly options: HandInputOptions;
   private active: ActiveSession | null = null;
-  private transform: Transform | null = null;
+  private transform: TwoHandUpdate | null = null;
   private adjust: Adjust | null = null;
   private history: InputSample[] = [];
   private controllerId: number | null = null;
@@ -206,9 +235,20 @@ export class HandInputController {
   private mode: ControlMode = 'normal';
   private clearChosen = false;
   private lastTime = 0;
+  private readonly adjustTarget: AdjustTarget;
 
   constructor(options: HandInputOptions) {
     this.options = options;
+    this.adjustTarget = options.adjust ?? {
+      begin: () => options.getBrushSize(),
+      apply: (start, rise) => {
+        options.setBrushSize(start * 2 ** rise);
+      },
+      hint: () => {
+        const size = options.getBrushSize();
+        return size === null ? null : `Brush size ${size} px`;
+      },
+    };
     this.menu = new RadialMenuController(
       {
         root: () => options.menu.root(),
@@ -307,19 +347,12 @@ export class HandInputController {
       this.feed(this.active.followsPalm ? primary.palm : primary.tip, control.tentative);
     }
     if (this.transform !== null && primary !== null && secondary !== null) {
-      this.options.setView(
-        twoPointView(
-          this.transform.view,
-          this.transform.start,
-          [primary.tip.local, secondary.tip.local],
-          { ...DEFAULT_TWO_POINT_OPTIONS, rotate: mapping.twoHandRotation },
-        ),
-      );
+      this.transform([primary.tip.local, secondary.tip.local], mapping.twoHandRotation);
     }
     if (this.adjust !== null && secondary !== null && viewport.height > 0) {
       const rise =
         (this.adjust.y - secondary.tip.local.y) / (viewport.height * ADJUST_DOUBLING_FRACTION);
-      this.options.setBrushSize(this.adjust.size * 2 ** rise);
+      this.adjustTarget.apply(this.adjust.value, rise);
     }
     if (this.menu.isOpen) {
       this.menu.point(primary?.tip.local ?? null, time);
@@ -357,7 +390,8 @@ export class HandInputController {
         secondary === null || control.secondary === null
           ? null
           : { local: secondary.tip.local, gripping: control.secondary.gripping },
-      size: this.adjust === null ? null : this.options.getBrushSize(),
+      size: this.adjust === null ? null : this.adjustTarget.begin(),
+      adjustHint: this.adjust === null ? null : this.adjustTarget.hint(),
     });
   }
 
@@ -412,9 +446,9 @@ export class HandInputController {
           }
           return false;
         case 'adjust': {
-          const size = this.options.getBrushSize();
+          const value = this.adjustTarget.begin();
           this.adjust =
-            size === null || secondary === null ? null : { size, y: secondary.tip.local.y };
+            value === null || secondary === null ? null : { value, y: secondary.tip.local.y };
           return false;
         }
         default:
@@ -501,7 +535,25 @@ export class HandInputController {
       return;
     }
     // A resumed transform is re-anchored where the hands are now, so the canvas does not jump.
-    this.transform = { view: this.options.context.view.getView(), start: [a, b] };
+    const { context } = this.options;
+    const begin =
+      this.options.beginTwoHand ??
+      ((start: readonly [Vec2, Vec2]): TwoHandUpdate | null => {
+        if (context === undefined) {
+          return null;
+        }
+        const view = context.view.getView();
+        return (points, rotate) => {
+          this.options.setView?.(
+            twoPointView(view, start, points, { ...DEFAULT_TWO_POINT_OPTIONS, rotate }),
+          );
+        };
+      });
+    const update = begin([a, b]);
+    if (update === null && this.transform === null) {
+      this.options.lock?.release('hand');
+    }
+    this.transform = update;
   }
 
   private endTransform(): void {
@@ -536,13 +588,20 @@ export class HandInputController {
     const backDated = action === 'draw' ? this.history.filter((entry) => entry.time >= since) : [];
     const samples = backDated.length > 0 ? backDated : [followsPalm ? hand.palm : hand.tip];
     const [first, ...rest] = samples as [InputSample, ...InputSample[]];
-    const session = startToolSession(this.options.context, {
+    const start: ToolSessionStart = {
       tool,
       style,
       eraserMode: this.options.getEraserMode(),
       sample: first,
       modifiers: NO_MODIFIERS,
-    });
+    };
+    const { context, startSession } = this.options;
+    const session =
+      startSession !== undefined
+        ? startSession(start)
+        : context !== undefined
+          ? startToolSession(context, start)
+          : null;
     if (session === null) {
       lock?.release('hand');
       return;

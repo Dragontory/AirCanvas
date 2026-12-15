@@ -14,9 +14,15 @@ import {
   viewStore as globalViewStore,
   type ViewStore,
 } from '../state/viewStore';
+import { SpatialEngine } from '../spatial/spatialEngine';
+import { spatialStore as globalSpatialStore, type SpatialViewStore } from '../spatial/spatialStore';
+import { renderSpatialThumbnail } from '../spatial/spatialThumbnail';
+import type { OrbitView } from '../spatial/orbitView';
+import type { SpatialStroke } from '../spatial/types';
 import { renderThumbnail } from './exportRaster';
 import type { ExportScene } from './exportScene';
 import {
+  EMPTY_SPATIAL,
   encodeProject,
   parseProject,
   parseProjectJson,
@@ -62,6 +68,9 @@ export interface ProjectManagerOptions {
   readonly storage: ProjectStorage | null;
   readonly editor?: StoreApi<EditorStore>;
   readonly view?: StoreApi<ViewStore>;
+  /** The 3D scene (a fresh one by default, so 2D-only tests need not create one). */
+  readonly spatial?: SpatialEngine;
+  readonly spatialView?: StoreApi<SpatialViewStore>;
   readonly createId?: () => string;
   readonly now?: () => Date;
   /** Quiet time after the last change before an autosave. */
@@ -71,6 +80,7 @@ export interface ProjectManagerOptions {
   /** Minimum time between thumbnail renders during autosaves. */
   readonly thumbnailIntervalMs?: number;
   readonly thumbnail?: (scene: ExportScene) => string | null;
+  readonly spatialThumbnail?: (strokes: readonly SpatialStroke[], view: OrbitView) => string | null;
 }
 
 export const DEFAULT_AUTOSAVE_DELAY_MS = 1000;
@@ -101,12 +111,18 @@ export class ProjectManager {
   private readonly storage: ProjectStorage | null;
   private readonly editor: StoreApi<EditorStore>;
   private readonly view: StoreApi<ViewStore>;
+  private readonly spatial: SpatialEngine;
+  private readonly spatialView: StoreApi<SpatialViewStore>;
   private readonly createId: () => string;
   private readonly now: () => Date;
   private readonly autosaveDelayMs: number;
   private readonly maxAutosaveWaitMs: number;
   private readonly thumbnailIntervalMs: number;
   private readonly thumbnail: (scene: ExportScene) => string | null;
+  private readonly spatialThumbnail: (
+    strokes: readonly SpatialStroke[],
+    view: OrbitView,
+  ) => string | null;
 
   private createdAt: string;
   private modifiedAt: string;
@@ -130,12 +146,15 @@ export class ProjectManager {
     this.storage = options.storage;
     this.editor = options.editor ?? useEditorStore;
     this.view = options.view ?? globalViewStore;
+    this.spatial = options.spatial ?? new SpatialEngine();
+    this.spatialView = options.spatialView ?? globalSpatialStore;
     this.createId = options.createId ?? createUuid;
     this.now = options.now ?? (() => new Date());
     this.autosaveDelayMs = options.autosaveDelayMs ?? DEFAULT_AUTOSAVE_DELAY_MS;
     this.maxAutosaveWaitMs = options.maxAutosaveWaitMs ?? DEFAULT_MAX_AUTOSAVE_WAIT_MS;
     this.thumbnailIntervalMs = options.thumbnailIntervalMs ?? 4000;
     this.thumbnail = options.thumbnail ?? renderThumbnail;
+    this.spatialThumbnail = options.spatialThumbnail ?? renderSpatialThumbnail;
     const now = this.now().toISOString();
     this.createdAt = now;
     this.modifiedAt = now;
@@ -183,6 +202,17 @@ export class ProjectManager {
       this.view.subscribe((state, previous) => {
         // AR mode fixes the view; only the drawing's own (canvas) view is saved.
         if (selectDrawingView(state) !== selectDrawingView(previous)) {
+          this.viewChanged();
+        }
+      }),
+      this.spatial.document.subscribe(() => {
+        this.contentChanged();
+      }),
+      this.spatialView.subscribe((state, previous) => {
+        // The turntable moves the camera every frame: save where it stops, not every frame.
+        const moved = state.view !== previous.view && !state.turntable;
+        const stopped = previous.turntable && !state.turntable;
+        if (moved || stopped || state.depth !== previous.depth) {
           this.viewChanged();
         }
       }),
@@ -239,7 +269,7 @@ export class ProjectManager {
       name: project.name,
       createdAt: project.createdAt,
       modifiedAt: project.modifiedAt,
-      strokeCount: project.strokes.length,
+      strokeCount: project.strokes.length + project.spatial.strokes.length,
       layerCount: project.layers.length,
       thumbnail: this.thumbnailFor(revision, options.forceThumbnail === true),
     };
@@ -292,6 +322,7 @@ export class ProjectManager {
         activeLayerId: DEFAULT_LAYER.id,
         layers: [DEFAULT_LAYER],
         strokes: [],
+        spatial: EMPTY_SPATIAL,
       },
       this.createId(),
       false,
@@ -389,6 +420,11 @@ export class ProjectManager {
       activeLayerId: this.engine.activeLayerId,
       layers: this.engine.layers,
       strokes: this.engine.document.strokes,
+      spatial: {
+        view: this.spatialView.getState().view,
+        depth: this.spatialView.getState().depth,
+        strokes: this.spatial.strokes,
+      },
     };
   }
 
@@ -486,6 +522,11 @@ export class ProjectManager {
         mode: project.canvas.mode,
       });
       this.view.getState().setTransform(project.view);
+      this.spatial.load(project.spatial.strokes);
+      const spatialView = this.spatialView.getState();
+      spatialView.setTurntable(false);
+      spatialView.setView(project.spatial.view);
+      spatialView.setDepth(project.spatial.depth);
     } finally {
       this.applying = false;
     }
@@ -560,6 +601,7 @@ export class ProjectManager {
     const layers = this.engine.layers;
     return (
       this.engine.document.strokeCount === 0 &&
+      this.spatial.document.strokeCount === 0 &&
       layers.length === 1 &&
       layers[0]!.name === DEFAULT_LAYER.name &&
       this.editor.getState().drawingName === DEFAULT_DRAWING_NAME
@@ -575,7 +617,15 @@ export class ProjectManager {
     ) {
       return cached.url;
     }
-    const url = this.thumbnail(this.scene());
+    // 3D drawings show their scene; a drawing with only 3D strokes shows them in any mode.
+    const spatial = (): string | null =>
+      this.spatial.strokes.length === 0
+        ? null
+        : this.spatialThumbnail(this.spatial.strokes, this.spatialView.getState().view);
+    const url =
+      this.editor.getState().mode === '3d'
+        ? (spatial() ?? this.thumbnail(this.scene()))
+        : (this.thumbnail(this.scene()) ?? spatial());
     this.thumbnailCache = { revision, time: now, url };
     return url;
   }

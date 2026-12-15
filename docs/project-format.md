@@ -16,14 +16,14 @@ Code: `src/project/`.
 - **Readable and editable** JSON that can still be diffed and repaired by hand.
 - **Forward-compatible**: versioned, with a migration path, and tolerant of unknown properties.
 
-## 2. File structure (format version 2)
+## 2. File structure (format version 3)
 
 Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
 
 ```json
 {
   "format": "aircanvas/project",
-  "version": 2,
+  "version": 3,
   "generator": "AirCanvas",
   "name": "Harbour study",
   "createdAt": "2026-12-14T09:58:01.112Z",
@@ -32,7 +32,7 @@ Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
     "background": "dark",
     "customBackground": "#24304a",
     "grid": "dots",
-    "mode": "canvas"
+    "mode": "3d"
   },
   "view": { "scale": 1, "rotation": 0, "tx": 0, "ty": 0 },
   "activeLayerId": "layer-4f0c…",
@@ -86,11 +86,38 @@ Files are UTF-8 JSON, conventionally named `<drawing name>.aircanvas.json`.
       },
       "duration": 930
     }
-  ]
+  ],
+  "spatial": {
+    "view": {
+      "target": { "x": 0, "y": 2, "z": 0 },
+      "distance": 11,
+      "azimuth": 0.7853981633974483,
+      "elevation": 0.5235987755982988
+    },
+    "depth": 1.5,
+    "strokes": [
+      {
+        "id": "3f2…",
+        "color": "#f4f4f5",
+        "width": 0.04,
+        "opacity": 1,
+        "startedAt": 1765706301200,
+        "points": [-1.5, 0.5, 0, 0, -1.5, 3, 0, 450.2, 1.5, 3, 0, 890.7]
+      },
+      {
+        "id": "8aa…",
+        "color": "#f26b5b",
+        "width": 0.04,
+        "opacity": 1,
+        "startedAt": 1765706309874,
+        "points": [-1.5, 3, -1.5, 0, 0, 4.5, -1.5, 380]
+      }
+    ]
+  }
 }
 ```
 
-The header is indented; each layer and each stroke is one line. Pretty-printing everything would put
+The header is indented; each layer and each stroke (2D or 3D) is one line. Pretty-printing everything would put
 every sample number on its own line, multiplying the size and making the file unreadable.
 
 ### Fields
@@ -98,16 +125,17 @@ every sample number on its own line, multiplying the size and making the file un
 | Field           | Type / values                                                                                                                                                              | Required | Default                       |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------- |
 | `format`        | `"aircanvas/project"`                                                                                                                                                      | yes      | —                             |
-| `version`       | positive integer; this build reads ≤ 2                                                                                                                                     | yes      | —                             |
+| `version`       | positive integer; this build reads ≤ 3                                                                                                                                     | yes      | —                             |
 | `generator`     | string (informational)                                                                                                                                                     | no       | —                             |
 | `name`          | string; whitespace collapsed, ≤ 80 characters                                                                                                                              | no       | `"Untitled drawing"`          |
 | `createdAt`     | ISO 8601 date                                                                                                                                                              | no       | time of import                |
 | `modifiedAt`    | ISO 8601 date                                                                                                                                                              | no       | `createdAt`                   |
-| `canvas`        | `background` ∈ dark, light, transparent, custom; `customBackground` hex; `grid` ∈ dots, lines, none; `mode` ∈ canvas, ar                                                   | no       | dark, `#24304a`, dots, canvas |
+| `canvas`        | `background` ∈ dark, light, transparent, custom; `customBackground` hex; `grid` ∈ dots, lines, none; `mode` ∈ canvas, ar, 3d                                               | no       | dark, `#24304a`, dots, canvas |
 | `view`          | similarity `{ scale > 0, rotation (rad), tx, ty }`; scale clamped to the zoom range. Always the Canvas-mode view, also for drawings saved in AR mode (whose view is fixed) | no       | identity                      |
 | `activeLayerId` | id of a layer                                                                                                                                                              | no       | top layer                     |
 | `layers`        | 1–32 layers, bottom first                                                                                                                                                  | yes      | —                             |
 | `strokes`       | ≤ 200,000 strokes in paint order                                                                                                                                           | yes      | —                             |
+| `spatial`       | the 3D scene (version 3), see [below](#3d-scene)                                                                                                                           | no       | empty scene, default view     |
 
 **Layer**: `id` (non-empty, unique), `name` (string; empty becomes "Layer N"), `visible` and
 `locked` (booleans), `opacity` ∈ [0, 1].
@@ -123,6 +151,26 @@ milliseconds), and either:
   with 3–64 vertices (recognised triangles and polygons), and the milliseconds the drag took
   (for a converted stroke: the duration of the freehand stroke it replaced).
 
+### 3D scene
+
+`spatial` holds the 3D mode's scene ([spatial-drawing.md](spatial-drawing.md)), independent of
+the layers and 2D strokes:
+
+- `view`: the orbit camera, `{ target: { x, y, z }, distance > 0, azimuth, elevation }` with the
+  angles in radians. On load the distance is clamped to 1–80, the elevation to ±89° and the
+  azimuth wrapped to (−π, π].
+- `depth`: the drawing plane's depth in scene units, clamped to ±10.
+- `strokes`: 3D strokes in drawing order, each with `id` (non-empty, unique across 2D and 3D
+  strokes), `color` (hex), `width` (the tube diameter, in (0, 2] scene units), `opacity`
+  ∈ (0, 1], `startedAt` (epoch milliseconds) and `points`, a flat list
+  `[x, y, z, t, x, y, z, t, …]` in scene units (Y up) and milliseconds since `startedAt`, with at
+  least one sample.
+
+3D strokes count towards the same limits as 2D strokes (200,000 strokes per list, 10,000,000
+samples in total). The camera of the 2D canvas (`view`) and of the 3D scene are saved separately,
+so switching modes never changes the other's view. While the turntable is turning, the 3D view is
+not saved on every frame; it is saved when the turntable stops.
+
 Strokes of all layers share one list, which is also the order in which they were made; within a
 layer it is the paint order (an eraser only affects strokes before it in its own layer).
 
@@ -131,7 +179,10 @@ layer it is the paint order (an eraser only affects strokes before it in its own
 - **Flat sample arrays.** `{"x":…,"y":…,"t":…,"pressure":…}` objects repeat four keys per sample;
   a flat list of numbers is about 2.5× smaller and parses faster.
 - **Rounding.** x and y are rounded to 1/100 world unit (a tenth of a pixel even at the maximum
-  20× zoom), `t` to 0.1 ms, pressure to 0.001, widths to 0.01, opacities to 0.001. Rounding is
+  20× zoom), `t` to 0.1 ms, pressure to 0.001, widths to 0.01, opacities to 0.001. 3D
+  coordinates and the 3D camera target are rounded to 0.001 scene units (0.1 mm in a GLB) and 3D
+  widths to 0.0001; the camera's distance and angles are kept at full precision, so a saved
+  view matches a preset exactly. Rounding is
   idempotent, so `serialize(parse(serialize(p)))` equals `serialize(p)` byte for byte (tested).
 - **Shapes are stored exactly.** The sampled outline that hit-testing uses is not saved; it is
   rebuilt from the descriptor on load, so an edited file cannot make the outline disagree with the
@@ -154,7 +205,7 @@ strokes[0].brush: unsupported brush "spray" (expected pen, pencil, marker, highl
 - Clear messages for common mistakes: a file that is not JSON (with the parser's position), JSON
   that is not a project (its `format` is quoted), a hand-tracking recording opened by mistake
   ("Open it from Hand tracking → Playback"), and a file from a **newer** version ("saved by a newer
-  version of AirCanvas (format version 3). This version can open format 2 and older").
+  version of AirCanvas (format version 4). This version can open format 3 and older").
 - **Limits** keep a hostile or damaged file from exhausting memory: 200 MB per file, 200,000
   strokes, 10,000,000 samples, 32 layers.
 - **Unknown properties are ignored**, so a file from a newer version that only adds optional data
@@ -168,13 +219,15 @@ runs `migrateProject`, which applies the migrations in `PROJECT_MIGRATIONS` one 
 (`n → n + 1`) until the data is current, then validates the result. The pipeline itself is also
 tested with injected migrations (sequence, no-op for current data, missing step).
 
-| Version | Changes                                                          | Migration from the previous version                                                        |
-| ------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| 1       | First published format (iteration 7)                             | —                                                                                          |
-| 2       | `polygon` shapes; `canvas.mode` (`canvas` or `ar`) (iteration 8) | none needed: version 1 files are valid version 2 files; a missing `mode` reads as `canvas` |
+| Version | Changes                                                           | Migration from the previous version                                                        |
+| ------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 1       | First published format (iteration 7)                              | —                                                                                          |
+| 2       | `polygon` shapes; `canvas.mode` (`canvas` or `ar`) (iteration 8)  | none needed: version 1 files are valid version 2 files; a missing `mode` reads as `canvas` |
+| 3       | `spatial` (the 3D scene); `canvas.mode` may be `3d` (iteration 9) | none needed: a version 2 file has no `spatial` and opens with an empty 3D scene            |
 
 A version 1 build refuses version 2 files with the "newer version" message rather than dropping
-polygon strokes. Saving always writes the current version. Rules for future changes:
+polygon strokes, and a version 2 build refuses version 3 files rather than dropping the 3D
+scene. Saving always writes the current version. Rules for future changes:
 
 1. Bump `PROJECT_VERSION` and add the migration from the previous version.
 2. Keep every old migration: a v1 file must open in any later version.

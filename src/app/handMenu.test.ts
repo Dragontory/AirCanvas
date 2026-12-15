@@ -125,7 +125,7 @@ describe('hand menu', () => {
     menu.activate('mode.ar');
     expect(switched).toEqual(['ar']);
 
-    expect(canvasIds()).toEqual(['ar.freeze', CLEAR_MENU_ITEM, 'mode.canvas', 'layers']);
+    expect(canvasIds()).toEqual(['ar.freeze', CLEAR_MENU_ITEM, 'mode.canvas', 'mode.3d', 'layers']);
     const freeze = menu.root().find((item) => item.id === 'canvas')!.children!().find(
       (item) => item.id === 'ar.freeze',
     )!;

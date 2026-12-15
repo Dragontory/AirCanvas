@@ -7,6 +7,7 @@ export interface ProjectSummary {
   /** ISO 8601 timestamps. */
   readonly createdAt: string;
   readonly modifiedAt: string;
+  /** 2D and 3D strokes together. */
   readonly strokeCount: number;
   readonly layerCount: number;
   /** Small preview image (data URL), or `null` for an empty drawing. */

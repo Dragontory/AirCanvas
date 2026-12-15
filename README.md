@@ -8,25 +8,24 @@ frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 8 of 11.** The 2D drawing studio works with
+> **Project status: early development, iteration 9 of 11.** The 2D drawing studio works with
 > mouse, pen and touch, with **layers**, **automatic saving in the browser** and **PNG, SVG and
 > project-file export**. The webcam pipeline tracks up to two hands locally, and you can **draw,
-> erase, pan, change tools and colours, undo and clear without touching the computer**. New in
-> iteration 8: an **AR mode** that draws over your live camera image (screen-anchored ink,
-> freeze, composite export) and optional **smart shapes** that offer to turn a rough circle,
-> rectangle, triangle, polygon or line into a clean one. Hand gestures and AR mode have been
-> verified with real MediaPipe fixtures, still photos played as a fake camera and synthetic
-> recordings, **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what
-> exists and what is next.
+> erase, pan, change tools and colours, undo and clear without touching the computer**. An **AR
+> mode** draws over your live camera image, and optional **smart shapes** turn rough outlines
+> into clean ones. New in iteration 9: a **3D mode** where you draw tubes in space on a drawing
+> plane whose depth you control, turn the drawing around, and export it as a **GLB** model. Hand
+> gestures, AR and 3D mode have been verified with real MediaPipe fixtures, still photos played
+> as a fake camera and synthetic recordings, **not yet with a physical webcam**. See
+> [ROADMAP.md](ROADMAP.md) for exactly what exists and what is next.
 
-![AirCanvas in iteration 8, AR mode: a camera image of two open hands at half opacity with the tracked hand skeletons drawn over them, white freehand ink and a clean circle and rectangle on top, the Live / Freeze chip at the top left, and the AR camera section of the inspector with video opacity at 50%](docs/images/workspace-iteration-8.png)
+![AirCanvas in iteration 9, 3D mode: a wireframe house of white tubes with a blue door and a coral gable roof, seen from the three-quarter view above a ground grid with red, green and blue axes; to the right, the 3D cursor with its dashed drop line to the ground and a grid patch of the drawing plane; the inspector shows the tube size, colour, drawing depth and view presets](docs/images/workspace-iteration-9.png)
 
-<sub>Screenshot of the running application (iteration 8, headless Chromium, 1440×860). The "camera"
-is Chromium's fake camera playing one of MediaPipe's Apache-2.0 test photos, so tracking ran on a
-still image; no person or physical webcam was involved. The smooth circle and the rectangle were
-drawn earlier in Canvas mode as rough mouse strokes and converted by smart shapes (the rectangle
-is cut off at the right edge); the wobbly circle and the wave were drawn over the camera image and
-left freehand. Earlier screenshots are in [docs/images](docs/images).</sub>
+<sub>Screenshot of the running application (iteration 9, production build, headless Chromium with
+software WebGL, 1440×860). The house was drawn with the mouse by a test script: the front and back
+walls in the Front view at depths 0 and +3, the side edges in the Right view, then the view was
+switched to Three-quarter. Its edges are deliberately hand-wobbly. Earlier screenshots, including
+AR mode (iteration 8), are in [docs/images](docs/images).</sub>
 
 ## Features
 
@@ -51,6 +50,13 @@ left freehand. Earlier screenshots are in [docs/images](docs/images).</sub>
   (`Shift+F`) to keep drawing over a still. The ink is **screen-anchored**: it stays where you
   drew it on the screen and does not follow objects when the camera moves. Export **Camera and
   drawing** (composite PNG) or **Drawing only**. Details: [docs/ar-mode.md](docs/ar-mode.md).
+- **3D mode:** switch to **3D** in the top bar (or `D`) to draw smooth tubes in a 3D scene
+  with a ground grid and axes. Strokes land on a **drawing plane** whose depth you set with
+  `Shift` + wheel, `PgUp`/`PgDn`, a slider or your other hand; the webcam is never asked how far
+  away your hand is. Orbit (right-drag), pan (middle-drag), zoom, seven view presets, fit, reset
+  and a turntable. Changing the depth while drawing draws into the depth. Export a **GLB** model
+  or a PNG of the view. The 3D scene is saved with the drawing, separately from the canvas.
+  Details: [docs/spatial-drawing.md](docs/spatial-drawing.md).
 - **Selection:** click, Shift-click and marquee selection with hover highlight, drag to move,
   arrow-key nudging, Delete and select all. Every edit is undoable.
 - **Canvas appearance:** dark, light, transparent or custom background, and a dots, lines or
@@ -172,8 +178,7 @@ left freehand. Earlier screenshots are in [docs/images](docs/images).</sub>
 
 ### Planned
 
-3D spatial drawing and GLB export · replay and timelapse · settings and calibration wizard ·
-performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
+Replay and timelapse · settings and calibration wizard · performance panel. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start
 
@@ -283,6 +288,25 @@ a still; frozen images are kept in memory only and never saved. The export dialo
 Ink in AR mode is anchored to the screen, not to the scene: if you move the camera, the image
 moves under your drawing.
 
+### 3D mode
+
+Click **3D** in the top bar (or press `D`). The first time, the 3D renderer loads (a second or
+less). Drag with the left button to draw: the stroke goes onto the **drawing plane**, shown as a
+grid patch around the 3D cursor, with a dashed line down to the ground to show the height. Hold
+`Shift` and scroll, or press `PgUp`/`PgDn`, to push the plane farther or pull it nearer; the
+**Depth** value in the status bar and the slider in Properties show where it is.
+
+Depth is easiest to judge from the side. To draw a box, for example: press `1` for the Front
+view and draw the front face, push the depth back (say to +3) and draw the back face, then press
+`3` for the Right view and draw the connecting edges. Press `5` (Three-quarter), right-drag to
+orbit, or press `T` to set the drawing turning on a turntable. Holding the pointer still while
+changing the depth draws a line straight into the screen.
+
+The tools in 3D are Pen, Marker, Eraser (it removes whole strokes) and Orbit. With hand tracking,
+pinch to draw, make a fist to orbit, pinch with both hands to pan, zoom and turn, and pinch with
+your other hand and move it up or down to change the depth. **Export** offers a **GLB** model
+(1 unit = 10 cm), PNG views and the project file.
+
 ### Smart shapes
 
 Turn on **Suggest shapes** in the Properties tab. Draw a rough circle, rectangle, triangle,
@@ -319,6 +343,7 @@ is. **Sensitivity** decides how rough a shape may be.
 | Toggle side panel                     | `Ctrl+\`                         | `⌘\`               |
 | Start / stop the camera               | `C`                              | same               |
 | Canvas / AR mode                      | `A`                              | same               |
+| Canvas / 3D mode                      | `D`                              | same               |
 | Freeze / resume the camera image (AR) | `Shift+F`                        | `⇧F`               |
 | Accept / keep a suggested shape       | `Enter` / `Esc`                  | same               |
 | Show / hide the gesture guide         | `G`                              | same               |
@@ -326,6 +351,18 @@ is. **Sensitivity** decides how rough a shape may be.
 | Shortcut reference                    | `?`                              | `?`                |
 
 While drawing a shape, hold `Shift` to constrain it and `Alt` (`⌥`) to draw from the centre.
+
+In 3D mode the same keys undo, redo, clear, export, zoom (`Ctrl` `=`/`-`), reset (`Ctrl+0`),
+fit (`Shift+1`) and turn the view (`,` `.`), and these are added:
+
+| Action (3D mode)                         | Keys                                  |
+| ---------------------------------------- | ------------------------------------- |
+| Pen / Marker / Eraser / Orbit            | `P` / `M` / `E` / `H`                 |
+| Drawing plane farther / nearer           | `PgUp` / `PgDn`, or `Shift` + wheel   |
+| Front / Right / Top / Three-quarter view | `1` / `3` / `7` / `5` (row or numpad) |
+| Turntable on / off                       | `T`                                   |
+| Orbit / pan                              | right-drag / middle-drag              |
+| Zoom / turn around the vertical axis     | wheel / `Alt` + wheel                 |
 
 ## Architecture
 
@@ -349,6 +386,10 @@ flowchart LR
   Shapes -- "convert (undoable)" --> Engine
   Camera -- "video" --> AR["AR mode<br/>backdrop · freeze · view lock"]
   AR --> View
+  Pointer --> Spatial["3D mode<br/>orbit camera · drawing plane · 3D engine"]
+  HandInput --> Spatial
+  Spatial -- "lazy-loaded" --> Three["Three.js renderer<br/>tubes · grid · cursor · GLB export"]
+  Spatial -- "changes" --> Projects
   Engine["Drawing engine<br/>layers · document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · layer caches · previews · overlays"]
   Engine -- "changes" --> Projects["Project manager<br/>autosave · recovery · export"]
   Projects <--> DB[("IndexedDB")]
@@ -366,11 +407,12 @@ flowchart LR
 | UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)     |
 | State     | Zustand 5 (UI state) + framework-free drawing engine (document state)              |
 | Rendering | Canvas 2D: three layer caches, adaptive re-rasterisation under view transforms     |
+| 3D        | Three.js 0.187 (plain, lazy-loaded), GLB via `GLTFExporter`                        |
 | Storage   | IndexedDB (drawings, thumbnails); versioned JSON project format; SVG/PNG export    |
 | Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom         |
 | CI        | GitHub Actions on Ubuntu and Windows                                               |
 | Tracking  | MediaPipe Tasks Vision 1.4 (WASM / WebGL) in a Web Worker, local model and runtime |
-| Planned   | Three.js / React Three Fiber, optional Python lab                                  |
+| Planned   | Optional Python lab                                                                |
 
 ### Project structure
 
@@ -384,6 +426,8 @@ src/
                HiDPI sizing
   recognition/ Shape recognition: fits, classifier, suggestions, synthetic strokes, benchmark
   ar/          AR mode: frame geometry, view lock, freeze, composite export
+  spatial/     3D mode: orbit camera, drawing plane, 3D document and engine, sessions, input,
+               thumbnail; three/ holds the Three.js renderer, tube meshes and GLB export
   project/     Project format and validation, IndexedDB storage, autosave and recovery,
                PNG/SVG export
   input/       Tool sessions shared by mouse and hands; pointer and wheel input; hand input;
@@ -436,6 +480,8 @@ vite/          Vite plugin serving the MediaPipe WASM runtime locally
   limitations ([generated results](docs/benchmarks/shape-recognition.md))
 - [AR mode](docs/ar-mode.md): screen anchoring, frame geometry and view lock, hands in AR,
   freeze, export
+- [Spatial drawing](docs/spatial-drawing.md): 3D scene, drawing plane and depth control, tubes,
+  camera, hands in 3D, GLB export, limitations
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
 - [Roadmap](ROADMAP.md): iteration plan and progress
 
@@ -451,7 +497,15 @@ In AR mode, frozen camera images stay in memory and are never saved; a camera im
 a file only when you choose the **Camera and drawing** export.
 Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
-## Known limitations (iteration 8)
+## Known limitations (iteration 9)
+
+- **3D mode is untested with a physical webcam and a real GPU.** It was verified in headless
+  Chromium with software WebGL (SwiftShader), with the mouse and with synthetic hand recordings.
+  The frame rate with large scenes has not been measured. Depth is never measured from the
+  hand: it is set explicitly, and judging it needs a second view (there are no shadows).
+- In 3D, strokes cannot be selected, moved or recoloured, the eraser removes whole strokes, and
+  there are no layers or shapes. GLB files were checked by parsing them, not yet in Blender or
+  another viewer.
 
 - **AR mode is screen-anchored.** Ink stays where it was drawn on the screen; nothing tracks
   the scene, so if the camera moves the image moves under the drawing. AR mode has been tried

@@ -1,4 +1,4 @@
-import { Aperture, PencilLine, type LucideIcon } from 'lucide-react';
+import { Aperture, Box, PencilLine, type LucideIcon } from 'lucide-react';
 import { switchDrawingMode } from '../../app/drawingModeActions';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
@@ -13,14 +13,28 @@ const apple = isApplePlatform();
 const MODE_ICONS: Readonly<Record<DrawingMode, LucideIcon>> = {
   canvas: PencilLine,
   ar: Aperture,
+  '3d': Box,
 };
 
 const MODE_HINTS: Readonly<Record<DrawingMode, string>> = {
   canvas: 'Draw on an infinite canvas',
   ar: 'Draw over your camera image',
+  '3d': 'Draw in 3D and turn it around',
 };
 
-/** Canvas or AR: the top bar's drawing mode switch. */
+/** The shortcut that switches into each mode (and back to the canvas). */
+const MODE_SHORTCUTS: Readonly<Record<DrawingMode, string | null>> = {
+  canvas: null,
+  ar: 'toggle-ar',
+  '3d': 'toggle-3d',
+};
+
+function shortcutFor(mode: DrawingMode): string | undefined {
+  const binding = MODE_SHORTCUTS[mode];
+  return binding === null ? undefined : shortcutLabel(binding, apple);
+}
+
+/** Canvas, AR or 3D: the top bar's drawing mode switch. */
 export function DrawingModeSelector() {
   const tracking = useTrackingSession();
   const mode = useEditorStore((state) => state.mode);
@@ -34,11 +48,7 @@ export function DrawingModeSelector() {
         const Icon = MODE_ICONS[value];
         const checked = mode === value;
         return (
-          <Tooltip
-            key={value}
-            label={MODE_HINTS[value]}
-            shortcut={shortcutLabel('toggle-ar', apple)}
-          >
+          <Tooltip key={value} label={MODE_HINTS[value]} shortcut={shortcutFor(value)}>
             <button
               type="button"
               role="radio"

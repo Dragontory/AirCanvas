@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import { Fragment } from 'react';
-import { useEngineSnapshot } from '../../app/engineContext';
+import { useModeHistory } from '../../app/modeHistory';
+import { isSpatialTool } from '../../spatial/spatialSessions';
 import { isApplePlatform } from '../../app/platform';
 import { shortcutLabel } from '../../app/shortcuts';
 import { useEditorStore } from '../../state/editorStore';
@@ -22,21 +23,25 @@ export function ToolRail() {
   const selectTool = useEditorStore((state) => state.selectTool);
   const setColor = useEditorStore((state) => state.setColor);
   const showDialog = useEditorStore((state) => state.showDialog);
-  const { strokeCount } = useEngineSnapshot();
+  const { strokeCount, spatial } = useModeHistory();
+  // 3D mode has only the pen, marker, eraser and hand (orbit).
+  const groups = spatial
+    ? TOOL_GROUPS.map((group) => group.filter(isSpatialTool)).filter((group) => group.length > 0)
+    : TOOL_GROUPS;
 
   return (
     <nav
       aria-label="Tools"
       className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-panel py-2"
     >
-      {TOOL_GROUPS.map((group, groupIndex) => (
+      {groups.map((group, groupIndex) => (
         <Fragment key={group.join('-')}>
           {groupIndex > 0 && <Divider />}
           {group.map((id) => (
             <IconButton
               key={id}
               icon={TOOL_ICONS[id]}
-              label={TOOL_LABELS[id]}
+              label={spatial && id === 'hand' ? 'Orbit' : TOOL_LABELS[id]}
               shortcut={shortcutLabel(toolShortcutId(id), apple)}
               tooltipSide="right"
               active={tool === id}
@@ -63,7 +68,7 @@ export function ToolRail() {
 
       <IconButton
         icon={Trash2}
-        label="Clear canvas"
+        label={spatial ? 'Clear 3D scene' : 'Clear canvas'}
         shortcut={shortcutLabel('clear-canvas', apple)}
         tooltipSide="right"
         disabled={strokeCount === 0}

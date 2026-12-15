@@ -4,6 +4,12 @@ import type { DrawingEngine } from '../engine/drawingEngine';
 import { applySimilarityToVector, invertSimilarity } from '../math/similarity';
 import { useEditorStore } from '../state/editorStore';
 import { viewStore, ZOOM_STEP } from '../state/viewStore';
+import type { SpatialEngine } from '../spatial/spatialEngine';
+import { isSpatialTool } from '../spatial/spatialSessions';
+import { SPATIAL_ZOOM_STEP, spatialStore } from '../spatial/spatialStore';
+
+/** `,` and `.` orbit by this much in 3D mode (they rotate the canvas by 15° in 2D). */
+const SPATIAL_ROTATE_STEP = Math.PI / 12;
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'url', 'password', 'tel', 'number']);
 
@@ -59,6 +65,8 @@ export function isKeyForFocusedControl(target: EventTarget | null): boolean {
 
 export interface ShortcutContext {
   readonly engine: DrawingEngine;
+  readonly spatial: SpatialEngine;
+  readonly toggleSpatialMode: () => void;
   readonly toggleFullscreen: () => void;
   readonly toggleCamera: () => void;
   readonly toggleDrawingMode: () => void;
@@ -67,8 +75,68 @@ export interface ShortcutContext {
   readonly save: () => void;
 }
 
+/**
+ * In 3D mode the shared actions act on the 3D scene and its camera: undo, clear, zoom, fit,
+ * reset and rotate; tools without a 3D version and the selection actions do nothing. Returns
+ * whether the action was handled here.
+ */
+function dispatchSpatialShortcut(action: ShortcutAction, spatial: SpatialEngine): boolean {
+  const store = useEditorStore.getState();
+  const view = spatialStore.getState();
+  switch (action.type) {
+    case 'select-tool':
+      if (isSpatialTool(action.tool)) {
+        store.selectTool(action.tool);
+      }
+      return true;
+    case 'undo':
+      spatial.undo();
+      return true;
+    case 'redo':
+      spatial.redo();
+      return true;
+    case 'clear-canvas':
+      if (spatial.canClear()) {
+        store.showDialog('clear-canvas');
+      }
+      return true;
+    case 'cancel':
+    case 'delete-selection':
+    case 'select-all':
+    case 'nudge':
+      return true;
+    case 'zoom':
+      view.dollyBy(action.direction > 0 ? SPATIAL_ZOOM_STEP : 1 / SPATIAL_ZOOM_STEP);
+      return true;
+    case 'reset-view':
+      view.resetView();
+      return true;
+    case 'fit-view':
+      view.fitTo(spatial.bounds());
+      return true;
+    case 'rotate-view':
+      // "." (clockwise in 2D) turns the scene like a drag to the right.
+      view.orbitBy(-action.direction * SPATIAL_ROTATE_STEP, 0);
+      return true;
+    case 'spatial-depth':
+      view.stepDepth(action.direction);
+      return true;
+    case 'spatial-preset':
+      view.showPreset(action.preset);
+      return true;
+    case 'toggle-turntable':
+      view.setTurntable(!view.turntable);
+      return true;
+    default:
+      return false;
+  }
+}
+
 export function dispatchShortcut(action: ShortcutAction, context: ShortcutContext): void {
   const store = useEditorStore.getState();
+  if (store.mode === '3d' && dispatchSpatialShortcut(action, context.spatial)) {
+    return;
+  }
   const view = viewStore.getState();
   const { engine } = context;
   switch (action.type) {
@@ -150,6 +218,13 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'toggle-gesture-guide':
       store.toggleGestureGuide();
       break;
+    case 'toggle-3d':
+      context.toggleSpatialMode();
+      break;
+    case 'spatial-depth':
+    case 'spatial-preset':
+    case 'toggle-turntable':
+      break; // 3D only
     case 'save':
       context.save();
       break;
@@ -164,8 +239,16 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
 
 /** Installs the global keyboard shortcut handler. Dialogs handle their own keys while open. */
 export function useKeyboardShortcuts(context: ShortcutContext): void {
-  const { engine, toggleFullscreen, toggleCamera, toggleDrawingMode, toggleArFreeze, save } =
-    context;
+  const {
+    engine,
+    spatial,
+    toggleFullscreen,
+    toggleCamera,
+    toggleDrawingMode,
+    toggleSpatialMode,
+    toggleArFreeze,
+    save,
+  } = context;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || isEditableTarget(event.target)) {
@@ -192,9 +275,11 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       event.preventDefault();
       dispatchShortcut(action, {
         engine,
+        spatial,
         toggleFullscreen,
         toggleCamera,
         toggleDrawingMode,
+        toggleSpatialMode,
         toggleArFreeze,
         save,
       });
@@ -217,5 +302,14 @@ export function useKeyboardShortcuts(context: ShortcutContext): void {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [engine, toggleFullscreen, toggleCamera, toggleDrawingMode, toggleArFreeze, save]);
+  }, [
+    engine,
+    spatial,
+    toggleFullscreen,
+    toggleCamera,
+    toggleDrawingMode,
+    toggleSpatialMode,
+    toggleArFreeze,
+    save,
+  ]);
 }

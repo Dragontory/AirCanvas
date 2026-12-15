@@ -4,6 +4,8 @@ import { DEFAULT_LAYER_ID } from '../engine/types';
 import { resetEditorStore, useEditorStore } from '../state/editorStore';
 import { resetViewStore, viewStore } from '../state/viewStore';
 import { PEN_STYLE, point, sequentialIds } from '../test/fixtures';
+import { SpatialEngine } from '../spatial/spatialEngine';
+import { createSpatialStore } from '../spatial/spatialStore';
 import { serializeProject } from './projectFormat';
 import { ProjectManager } from './projectManager';
 import { MemoryProjectStorage } from './projectStorage';
@@ -368,6 +370,108 @@ describe('ProjectManager', () => {
       await manager.importFile(new File([json], 'copy.aircanvas.json'));
       expect(engine.document.strokes).toEqual(strokes);
       expect(engine.layers.map((layer) => layer.name)).toEqual(['Layer 1', 'Top']);
+    });
+  });
+
+  describe('3D scene', () => {
+    function setupSpatial(storage: MemoryProjectStorage | null = new MemoryProjectStorage()) {
+      const engine = new DrawingEngine({ createId: sequentialIds('stroke') });
+      const spatial = new SpatialEngine({ createId: sequentialIds('tube') });
+      const spatialView = createSpatialStore();
+      const thumbnails: string[] = [];
+      const manager = new ProjectManager({
+        engine,
+        spatial,
+        spatialView,
+        storage,
+        createId: sequentialIds('project'),
+        autosaveDelayMs: DELAY,
+        maxAutosaveWaitMs: 5000,
+        thumbnail: (scene) => (scene.strokes.length === 0 ? null : 'data:image/png;base64,2D'),
+        spatialThumbnail: (strokes) => {
+          thumbnails.push(`${strokes.length}`);
+          return 'data:image/png;base64,3D';
+        },
+      });
+      return { engine, spatial, spatialView, manager, storage, thumbnails };
+    }
+
+    function drawTube(spatial: SpatialEngine, z = 0): void {
+      spatial.beginStroke(
+        { color: '#5aa9f5', width: 0.08, opacity: 1 },
+        { x: 0, y: 1, z, t: 0 },
+        1_700_000_000_000,
+      );
+      spatial.addPoint({ x: 1, y: 1.5, z, t: 16 });
+      spatial.endStroke();
+    }
+
+    it('autosaves 3D strokes, the camera and the depth, and restores them', async () => {
+      const { spatial, spatialView, manager, storage } = setupSpatial();
+      await started(manager);
+      expect(manager.hasUnsavedChanges).toBe(false);
+      drawTube(spatial);
+      expect(manager.hasUnsavedChanges).toBe(true);
+      spatialView.getState().setDepth(1.5);
+      spatialView.getState().showPreset('top');
+      useEditorStore.getState().setMode('3d');
+      await vi.advanceTimersByTimeAsync(DELAY);
+      const id = manager.state.projectId;
+      expect(storage!.summaries.get(id)).toMatchObject({
+        strokeCount: 1,
+        thumbnail: 'data:image/png;base64,3D',
+      });
+
+      await manager.newProject();
+      expect(spatial.strokes).toHaveLength(0);
+      expect(spatialView.getState().depth).toBe(0);
+
+      expect(await manager.open(id)).toBe(true);
+      expect(spatial.strokes).toHaveLength(1);
+      expect(spatial.strokes[0]!.points[1]).toEqual({ x: 1, y: 1.5, z: 0, t: 16 });
+      expect(spatialView.getState().depth).toBe(1.5);
+      expect(spatialView.getState().view.elevation).toBeGreaterThan(1.5);
+      expect(useEditorStore.getState().mode).toBe('3d');
+      // Opening a drawing starts a fresh 3D history.
+      expect(spatial.getSnapshot().canUndo).toBe(false);
+    });
+
+    it('saves where the turntable stops, not every frame', async () => {
+      const { spatial, spatialView, manager, storage } = setupSpatial();
+      await started(manager);
+      drawTube(spatial);
+      await vi.advanceTimersByTimeAsync(DELAY);
+      const saves = storage!.saves;
+      spatialView.getState().setTurntable(true);
+      for (let frame = 0; frame < 120; frame += 1) {
+        spatialView.getState().advanceTurntable(16);
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      await vi.advanceTimersByTimeAsync(DELAY * 3);
+      expect(storage!.saves).toBe(saves);
+      spatialView.getState().setTurntable(false);
+      await vi.advanceTimersByTimeAsync(DELAY * 6);
+      expect(storage!.saves).toBe(saves + 1);
+      const file = (await storage!.load(manager.state.projectId)) as {
+        spatial: { view: { azimuth: number } };
+      };
+      expect(file.spatial.view.azimuth).toBeCloseTo(spatialView.getState().view.azimuth, 9);
+    });
+
+    it('shows the 2D drawing as the thumbnail outside 3D mode, and 3D strokes if that is all', async () => {
+      const { engine, spatial, manager, storage } = setupSpatial();
+      await started(manager);
+      drawTube(spatial);
+      await manager.save({ forceThumbnail: true });
+      expect(storage!.summaries.get(manager.state.projectId)?.thumbnail).toBe(
+        'data:image/png;base64,3D',
+      );
+      draw(engine);
+      await manager.save({ forceThumbnail: true });
+      expect(storage!.summaries.get(manager.state.projectId)).toMatchObject({
+        thumbnail: 'data:image/png;base64,2D',
+        strokeCount: 2,
+      });
     });
   });
 });

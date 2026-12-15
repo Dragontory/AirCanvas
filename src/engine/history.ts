@@ -5,17 +5,17 @@ import type { DrawingDocument } from './document';
  * against the document state the command was created for; `CommandHistory` guarantees commands
  * are only ever reverted in reverse order of application, so that precondition always holds.
  */
-export interface Command {
+export interface Command<D = DrawingDocument> {
   /** Short human-readable description, e.g. for "Undo Add stroke" tooltips. */
   readonly label: string;
-  apply(document: DrawingDocument): void;
-  revert(document: DrawingDocument): void;
+  apply(document: D): void;
+  revert(document: D): void;
   /**
    * Absorbs `next`, which has just been applied after this command, so both undo as one step
    * (for example a layer-opacity slider dragged through many values). Returns false to keep
    * them separate. After merging, `revert` must undo both and `apply` must redo both.
    */
-  merge?(next: Command): boolean;
+  merge?(next: Command<D>): boolean;
 }
 
 export const DEFAULT_HISTORY_LIMIT = 500;
@@ -25,16 +25,17 @@ export const DEFAULT_HISTORY_LIMIT = 500;
  *
  * Executing a new command discards the redo stack (the classic linear-history model). Commands
  * hold references to immutable strokes rather than copies, so a deep history is cheap: memory is
- * dominated by strokes that exist in the document anyway.
+ * dominated by strokes that exist in the document anyway. Generic over the document, so the 3D
+ * scene (`src/spatial/`) uses the same history with its own document and commands.
  */
-export class CommandHistory {
-  private readonly undoStack: Command[] = [];
-  private readonly redoStack: Command[] = [];
+export class CommandHistory<D = DrawingDocument> {
+  private readonly undoStack: Command<D>[] = [];
+  private readonly redoStack: Command<D>[] = [];
   private readonly listeners = new Set<() => void>();
-  private readonly document: DrawingDocument;
+  private readonly document: D;
   private readonly limit: number;
 
-  constructor(document: DrawingDocument, limit: number = DEFAULT_HISTORY_LIMIT) {
+  constructor(document: D, limit: number = DEFAULT_HISTORY_LIMIT) {
     if (!Number.isInteger(limit) || limit < 1) {
       throw new RangeError('History limit must be a positive integer');
     }
@@ -62,7 +63,7 @@ export class CommandHistory {
     return this.undoStack.length;
   }
 
-  execute(command: Command): void {
+  execute(command: Command<D>): void {
     command.apply(this.document);
     const top = this.undoStack.at(-1);
     if (this.redoStack.length === 0 && top?.merge?.(command) === true) {
@@ -78,7 +79,7 @@ export class CommandHistory {
     this.notify();
   }
 
-  undo(): Command | null {
+  undo(): Command<D> | null {
     const command = this.undoStack.pop();
     if (command === undefined) {
       return null;
@@ -89,7 +90,7 @@ export class CommandHistory {
     return command;
   }
 
-  redo(): Command | null {
+  redo(): Command<D> | null {
     const command = this.redoStack.pop();
     if (command === undefined) {
       return null;

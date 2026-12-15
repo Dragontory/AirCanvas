@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { MIN_OPACITY, sizeToSliderValue, sliderValueToSize } from '../../engine/brushes';
 import { selectCanvasBackground, useEditorStore } from '../../state/editorStore';
 import { isShapeTool, presetForTool, type EraserMode, type StyledToolId } from '../../state/tools';
+import { clampSpatialWidth, SPATIAL_UNITS_PER_SIZE } from '../../spatial/types';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Slider } from '../ui/Slider';
 import { Field } from './Field';
@@ -29,6 +30,7 @@ export function ToolSection({ tool }: { tool: StyledToolId }) {
   const setToolSize = useEditorStore((state) => state.setToolSize);
   const setToolOpacity = useEditorStore((state) => state.setToolOpacity);
   const setEraserMode = useEditorStore((state) => state.setEraserMode);
+  const spatial = useEditorStore((state) => state.mode === '3d');
 
   const preset = presetForTool(tool);
   const isEraser = tool === 'eraser';
@@ -48,9 +50,22 @@ export function ToolSection({ tool }: { tool: StyledToolId }) {
     [backgroundPreset, customBackground, grid],
   );
 
+  if (spatial && isEraser) {
+    return (
+      <InspectorSection title="Eraser">
+        <p className="text-[11px] leading-relaxed text-ink-3">
+          In 3D the eraser removes whole strokes: drag across them, or point at them with two
+          fingers.
+        </p>
+      </InspectorSection>
+    );
+  }
+  // In 3D the size is the tube's diameter in scene units.
+  const diameter = clampSpatialWidth(size * SPATIAL_UNITS_PER_SIZE).toFixed(3);
+
   return (
-    <InspectorSection title={isShapeTool(tool) ? 'Shape' : 'Brush'}>
-      <ToolPreview tool={tool} style={style} background={background} />
+    <InspectorSection title={isShapeTool(tool) ? 'Shape' : spatial ? 'Tube' : 'Brush'}>
+      {!spatial && <ToolPreview tool={tool} style={style} background={background} />}
       {isEraser && (
         <Field label="Mode">
           <SegmentedControl
@@ -62,14 +77,17 @@ export function ToolSection({ tool }: { tool: StyledToolId }) {
           <p className="mt-1.5 text-[11px] text-ink-3">{ERASER_HINTS[eraserMode]}</p>
         </Field>
       )}
-      <Field label={isShapeTool(tool) ? 'Stroke width' : 'Size'} value={`${size} px`}>
+      <Field
+        label={isShapeTool(tool) ? 'Stroke width' : 'Size'}
+        value={spatial ? `⌀ ${diameter}` : `${size} px`}
+      >
         <Slider
           label="Size"
           min={0}
           max={1}
           step={0.001}
           value={sizeToSliderValue(preset, size)}
-          valueText={`${size} pixels`}
+          valueText={spatial ? `diameter ${diameter} units` : `${size} pixels`}
           onChange={(value) => {
             setToolSize(sliderValueToSize(preset, value));
           }}

@@ -2,7 +2,9 @@
 
 This document describes how AirCanvas captures, stores, edits and renders strokes, and how the
 canvas view (zoom, pan, rotation) maps between screen and document. It covers what is
-implemented today. Later iterations extend it (layers, replay, 3D).
+implemented today. The 3D mode has its own document and engine, described in
+[spatial-drawing.md](spatial-drawing.md); it shares only the command history
+(`src/engine/history.ts`, generic over the document type) with this engine.
 
 Source: `src/math/`, `src/view/`, `src/engine/`, `src/render/`, `src/input/`.
 
