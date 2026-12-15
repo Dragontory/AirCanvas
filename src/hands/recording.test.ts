@@ -124,6 +124,15 @@ describe('parseLandmarkRecording', () => {
     expect(() => parseLandmarkRecording(broken)).toThrow('timestamps must not decrease');
   });
 
+  it('accepts recordings extracted from video by the Python lab', () => {
+    const recording = { ...record([frame(0)]), source: 'video' as const };
+    expect(parseLandmarkRecording(serializeRecording(recording)).source).toBe('video');
+    const text = serializeRecording(recording).replace('"source":"video"', '"source":"webcam"');
+    expect(() => parseLandmarkRecording(text)).toThrow(
+      'source must be "camera", "image", "synthetic" or "video"',
+    );
+  });
+
   it('rejects non-finite numbers and bad handedness', () => {
     const recording = record([frame(0)]);
     const text = serializeRecording(recording).replace('"handedness":"right"', '"handedness":"up"');

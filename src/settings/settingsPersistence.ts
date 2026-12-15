@@ -144,6 +144,7 @@ function readApp(value: unknown, fallback: AppSettings): AppSettings {
     theme: oneOf(raw.theme, ['dark', 'light', 'system'] as const, fallback.theme),
     characterKeyShortcuts: bool(raw.characterKeyShortcuts, fallback.characterKeyShortcuts),
     performanceOverlay: bool(raw.performanceOverlay, fallback.performanceOverlay),
+    performancePanelExpanded: bool(raw.performancePanelExpanded, fallback.performancePanelExpanded),
     calibrationOffered: bool(raw.calibrationOffered, fallback.calibrationOffered),
     calibration:
       raw.calibration === undefined ? fallback.calibration : readCalibration(raw.calibration),

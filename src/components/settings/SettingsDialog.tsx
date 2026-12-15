@@ -168,6 +168,7 @@ function GeneralPanel() {
   const setTheme = useSettingsStore((state) => state.setTheme);
   const overlay = useSettingsStore((state) => state.performanceOverlay);
   const setOverlay = useSettingsStore((state) => state.setPerformanceOverlay);
+  const showDialog = useEditorStore((state) => state.showDialog);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const reset = () => {
@@ -201,11 +202,23 @@ function GeneralPanel() {
       </Panel>
       <Panel title="Diagnostics">
         <Switch
-          label="Performance overlay"
-          description="Camera, tracking and inference rates over the canvas, measured in this browser"
+          label="Performance panel"
+          description="Measured frame rates, timings and counts over the canvas (Shift+P)"
           checked={overlay}
           onChange={setOverlay}
         />
+        <div className="mt-3 flex items-center gap-3">
+          <Button
+            onClick={() => {
+              showDialog('benchmark');
+            }}
+          >
+            Rendering benchmark…
+          </Button>
+          <span className="text-[11px] leading-snug text-ink-3">
+            Measures how fast this browser draws fixed scenes. Your drawing is not touched.
+          </span>
+        </div>
       </Panel>
       <Panel title="Reset">
         {confirmReset ? (

@@ -6,7 +6,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage', 'node_modules']),
+  // lab/ is Python; its virtual environment can contain third-party JavaScript.
+  globalIgnores(['dist', 'coverage', 'node_modules', 'lab']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

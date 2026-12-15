@@ -845,7 +845,7 @@ export function parseProject(input: unknown, now: Date = new Date()): Project {
   }
   if (input.format === 'aircanvas/hand-landmarks') {
     throw new ProjectFormatError(
-      'This is a hand-tracking recording, not a drawing. Open it from Hand tracking → Playback.',
+      'This is a hand-tracking recording, not a drawing. To play it, use Play a recording… in Hand tracking → Recording.',
     );
   }
   if (input.format !== PROJECT_FORMAT) {

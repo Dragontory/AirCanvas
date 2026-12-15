@@ -2,8 +2,7 @@
 
 AirCanvas is a single-page web application that runs entirely on the user's machine. This
 document records the system design, the reasoning behind it, and the module boundaries that keep
-it maintainable. Sections marked **(planned)** describe designs for later iterations; everything
-else is implemented.
+it maintainable. Everything described here is implemented.
 
 ## 1. Goals that shape the design
 
@@ -40,11 +39,13 @@ with a WebGL (GPU) delegate. The video element, the tracker and the renderer sha
 Landmarks are a few hundred bytes per frame, the camera has exactly one owner, and the app is a
 static site that runs offline once the model and WASM files are served locally.
 
-**What Python is still good for.** Python has no role at runtime. It keeps a home in an optional
-offline **lab** (iteration 11) for work that suits a notebook-and-NumPy workflow: extracting
-landmark sessions from recorded videos into the same JSON fixture format the web tests use, and
-evaluating filters with plots. This keeps the stack honest. There is no server that exists only
-to tick a box.
+**What Python is still good for.** Python has no role at runtime. It has a home in the optional,
+offline **lab** (`lab/`, [lab/README.md](../lab/README.md)) for work that suits a NumPy-and-plots
+workflow: extracting landmark sessions from recorded videos into the same recording format the
+app and its tests use, and evaluating the cursor filters on them. The lab's filters and hand
+measurements are ports of the TypeScript code, checked against reference values that the
+TypeScript code generates (`npm run lab:reference`), so the two cannot drift apart silently.
+There is no server that exists only to tick a box.
 
 **Version note.** At the time of writing, `mediapipe` 1.4.0 publishes Python wheels for Windows and
 Python 3.14. A Python backend was therefore feasible; it was rejected on latency and camera
@@ -73,6 +74,7 @@ flowchart LR
       Three["Three.js renderer<br/>(lazy chunk) tubes · grid · cursor"]
       Replay["Replay player<br/>own engine · checkpoints · timelapse"]
       Settings["Settings<br/>theme · prefs persistence · calibration wizard"]
+      Perf["Performance panel<br/>frame monitor · metric definitions · benchmarks"]
     end
     subgraph Worker["Web Worker"]
       Tracker["MediaPipe Hand Landmarker<br/>WASM (CPU) or WebGL (GPU)"]
@@ -81,7 +83,8 @@ flowchart LR
   end
   Storage[("IndexedDB<br/>drawings + thumbnails")]
   Local[("localStorage<br/>settings")]
-  Files[["Downloads<br/>PNG · SVG · GLB · project JSON · WebM"]]
+  Files[["Downloads<br/>PNG · SVG · GLB · project JSON · WebM · landmark JSON"]]
+  Lab["Python lab (optional, offline)<br/>extract · evaluate · plots"]
 
   Pointer --> Engine
   Hands --> Engine
@@ -118,6 +121,12 @@ flowchart LR
   Session -- "analysed hands" --> Settings
   Settings -- "prefs · calibration" --> Session
   Settings <--> Local
+  Session -- "timings · rates" --> Perf
+  Renderer -- "frame times" --> Perf
+  Three -- "frame times" --> Perf
+  Session -- "landmark recordings" --> Files
+  Files -.->|"recordings"| Lab
+  Lab -.->|"recordings from video"| Session
 ```
 
 ## 4. Module boundaries
@@ -175,20 +184,28 @@ src/
                DrawingEngine, checkpoints, seeking), the surface (CanvasRenderer + fitted view +
                cursor/caption painter), timelapse recording (MediaRecorder) and the example
                drawing generator. No React.
-  settings/    App settings store (theme, single-key shortcuts, performance overlay,
+  settings/    App settings store (theme, single-key shortcuts, performance panel,
                calibration record), the lenient settings record (read/serialise), persistence
                to localStorage with a debounced save, and the theme attachment. No React.
   calibration/ The calibration wizard's pure state machine: steps, holds, measurements (pinch
                threshold, drawing region), retries and the cursor test. Fed analysed frames;
                no DOM, no React.
+  perf/        Performance instrumentation: the frame monitor fed by both renderers, the metric
+               definitions and Markdown reports shared by the panel and the tests, the in-app
+               rendering benchmark (real CanvasRenderer on its own canvas) and the Node CPU
+               benchmark. No React.
   hooks/       React hooks bridging DOM APIs (fullscreen, keyboard, page lifecycle → saving).
   app/         Composition root: App, engine/project/tracking contexts, keyboard shortcut table,
                the hand menu tree.
   components/  React components, grouped by region (layout, canvas, inspector, layers, project,
-               dialogs, replay, settings, tracking, spatial, ui).
+               dialogs, replay, settings, tracking, spatial, perf, ui).
   utils/       Small framework-free utilities (colour parsing, class names).
-  test/        Test setup, canvas stub, shared fixtures.
+  test/        Test setup, canvas stub, shared fixtures, the lab's reference-data generator.
 ```
+
+Outside `src/`: `lab/` is a separate Python package (`aircanvas_lab`: recording format,
+features, filters, evaluation, extraction, CLI) that shares only the recording file format and
+the reference data with the app.
 
 Dependency rules:
 
@@ -203,7 +220,7 @@ Dependency rules:
 - Settings do not duplicate state: tracking and gesture preferences stay in
   `HandTrackingSession.store`, editor preferences in `editorStore`. `attachSettingsPersistence`
   restores them into those stores at start and saves them when they change. Only settings that
-  had no home (theme, single-key shortcuts, the performance overlay, the calibration record)
+  had no home (theme, single-key shortcuts, the performance panel, the calibration record)
   live in `settingsStore`.
 - The calibration wizard reads the session's analysed frames (`session.frame`) and writes its
   results through the same session methods the settings controls use. While it is open the
@@ -269,7 +286,9 @@ Dependency rules:
 | 3D cursor, active 3D renderer                                    | `SpatialRenderer.setCursor`, `activeSpatialRenderer` (`LiveValue`)          | Pointer rate; export reads the renderer for view snapshots                   |
 | Edit timeline (every document change with cause and time)        | `TimelineRecorder` in `DrawingEngine` (saved in the project, version 4)     | Recorded at the document level, so no edit path can be missed                |
 | Replay: its document, position, cursor and caption               | `ReplayPlayer` (own `DrawingEngine`; `frame` is a `LiveValue`)              | Never shares objects with the project's engine; discarded on close           |
-| Theme, single-key shortcuts, performance overlay, calibration    | `settingsStore`                                                             | App settings with no other home                                              |
+| Theme, single-key shortcuts, performance panel, calibration      | `settingsStore`                                                             | App settings with no other home                                              |
+| Render frame times and rate (2D or 3D)                           | `canvasFrames` (`FrameMonitor` in `src/perf/`)                              | Recorded by the renderers on every frame; the panel samples it every 500 ms  |
+| Tracking timings (inference, gesture, latency, drops)            | `HandTrackingSession.metrics()`                                             | Rolling windows inside the session; read on demand, never pushed to React    |
 | Saved settings (app, tracking and gesture prefs, editor prefs)   | `localStorage` `aircanvas:settings`, written by `attachSettingsPersistence` | One lenient record; the live values stay in their own stores                 |
 | Calibration in progress (step, holds, measurements)              | `CalibrationRun` inside the wizard dialog                                   | Pure and per-run; nothing changes until **Save calibration**                 |
 
@@ -367,6 +386,11 @@ sequenceDiagram
 - **Gesture timing uses frame timestamps too.** Holds, debounces and loss timeouts are measured in
   milliseconds between frames, so they behave the same at 10 and 30 fps (tested). A stroke never
   continues across a gap of more than 100 ms.
+- **Measured, not assumed.** The session times each step (inference in the worker, gesture
+  processing on the main thread) and estimates processing latency once per result at the next
+  animation frame; the renderers report every frame's duration. The developer performance panel
+  shows them with their definitions, and [`performance.md`](performance.md) records the
+  measurements and what they exclude.
 
 ## 8. Technology choices
 

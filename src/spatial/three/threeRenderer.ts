@@ -128,6 +128,7 @@ export function createThreeRenderer({
   canvas,
   engine,
   store,
+  onFrame,
 }: SpatialRendererDeps): SpatialRenderer {
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setClearColor(BACKGROUND, 1);
@@ -309,12 +310,17 @@ export function createThreeRenderer({
 
   const draw = (): void => {
     frame = 0;
+    const startedAt = performance.now();
     if (liveDirty) {
       updateLive();
     }
     syncVisibility();
     syncCamera();
     renderer.render(scene, camera);
+    if (onFrame !== undefined) {
+      const endedAt = performance.now();
+      onFrame(endedAt - startedAt, endedAt);
+    }
   };
 
   const requestRender = (): void => {

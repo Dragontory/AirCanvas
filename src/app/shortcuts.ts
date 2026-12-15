@@ -31,7 +31,8 @@ export type ShortcutAction =
   | { readonly type: 'show-projects' }
   | { readonly type: 'show-export' }
   | { readonly type: 'show-replay' }
-  | { readonly type: 'show-settings' };
+  | { readonly type: 'show-settings' }
+  | { readonly type: 'toggle-performance-panel' };
 
 /**
  * A key combination. `key` is compared case-insensitively against `KeyboardEvent.key`.
@@ -344,6 +345,13 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     chords: [{ key: 'f', shift: true }],
     description: 'Freeze or resume the camera image (AR mode)',
     group: 'Camera',
+  },
+  {
+    id: 'toggle-performance-panel',
+    action: { type: 'toggle-performance-panel' },
+    chords: [{ key: 'p', shift: true }],
+    description: 'Show or hide the performance panel',
+    group: 'View',
   },
   {
     id: 'toggle-gesture-guide',

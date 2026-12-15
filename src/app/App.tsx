@@ -12,9 +12,10 @@ import { ToolRail } from '../components/layout/ToolRail';
 import { TopBar } from '../components/layout/TopBar';
 import { ProjectToast } from '../components/project/ProjectToast';
 import { ReplayView } from '../components/replay/ReplayView';
+import { BenchmarkDialog } from '../components/perf/BenchmarkDialog';
+import { PerformancePanel } from '../components/perf/PerformancePanel';
 import { CalibrationDialog } from '../components/settings/CalibrationDialog';
 import { CalibrationOffer } from '../components/settings/CalibrationOffer';
-import { PerformanceOverlay } from '../components/settings/PerformanceOverlay';
 import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { CameraPreview } from '../components/tracking/CameraPreview';
 import { SpatialViewport } from '../components/spatial/SpatialViewport';
@@ -128,7 +129,7 @@ function Workspace() {
           {spatialMode ? <SpatialViewport /> : <CanvasViewport />}
           <GestureGuide />
           <CameraPreview />
-          <PerformanceOverlay />
+          <PerformancePanel />
           <CalibrationOffer />
         </main>
         {inspectorOpen && <SidePanel />}
@@ -140,6 +141,7 @@ function Workspace() {
       {openDialog === 'export' && (spatialMode ? <SpatialExportDialog /> : <ExportDialog />)}
       {openDialog === 'settings' && <SettingsDialog />}
       {openDialog === 'calibration' && <CalibrationDialog />}
+      {openDialog === 'benchmark' && <BenchmarkDialog />}
       <ProjectToast />
     </div>
   );

@@ -1,11 +1,11 @@
 {
   "name": "aircanvas",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "AirCanvas — a real-time, gesture-controlled drawing studio for the browser. Draw beyond the screen.",
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "vite",
@@ -14,6 +14,8 @@
     "setup:model": "node scripts/setup-model.mjs",
     "bench:filters": "node scripts/bench-filters.mjs",
     "bench:shapes": "node scripts/bench-shapes.mjs",
+    "bench:cpu": "node scripts/bench-cpu.mjs",
+    "lab:reference": "node scripts/make-lab-reference.mjs",
     "example": "node scripts/make-example.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint .",

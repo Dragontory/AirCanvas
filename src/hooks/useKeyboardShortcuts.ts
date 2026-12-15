@@ -243,6 +243,11 @@ export function dispatchShortcut(action: ShortcutAction, context: ShortcutContex
     case 'show-settings':
       store.showDialog('settings');
       break;
+    case 'toggle-performance-panel': {
+      const settings = useSettingsStore.getState();
+      settings.setPerformanceOverlay(!settings.performanceOverlay);
+      break;
+    }
   }
 }
 

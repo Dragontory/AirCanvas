@@ -22,7 +22,7 @@ Thumbs.db
 *.log
 npm-debug.log*
 
-# Python tooling (optional lab, added in a later iteration)
+# Python tooling (optional lab/)
 __pycache__/
 *.py[cod]
 .venv/
@@ -30,6 +30,9 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+*.egg-info/
+lab/build/
+lab/out/
 
 # Machine-learning model binaries are downloaded by a script, never committed
 *.task

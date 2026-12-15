@@ -16,7 +16,8 @@ export const RECORDING_FORMAT = 'aircanvas/hand-landmarks';
 export const RECORDING_VERSION = 1;
 const DECIMALS = 5;
 
-export type RecordingSourceKind = 'camera' | 'image' | 'synthetic';
+/** `video`: extracted from a video file by the optional Python lab (`lab/`). */
+export type RecordingSourceKind = 'camera' | 'image' | 'synthetic' | 'video';
 
 export interface RecordedHand {
   readonly handedness: Handedness;
@@ -169,8 +170,8 @@ export function parseLandmarkRecording(input: unknown): LandmarkRecording {
   if (typeof createdAt !== 'string') {
     throw new RecordingFormatError('createdAt must be a string');
   }
-  if (source !== 'camera' && source !== 'image' && source !== 'synthetic') {
-    throw new RecordingFormatError('source must be "camera", "image" or "synthetic"');
+  if (source !== 'camera' && source !== 'image' && source !== 'synthetic' && source !== 'video') {
+    throw new RecordingFormatError('source must be "camera", "image", "synthetic" or "video"');
   }
   if (
     !isRecord(frameSize) ||

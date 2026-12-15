@@ -1,3 +1,4 @@
+import { canvasFrames } from '../../perf/frameMonitor';
 import { useEffect, useRef, useState } from 'react';
 import { useEngine, useEngineSnapshot } from '../../app/engineContext';
 import { switchDrawingMode } from '../../app/drawingModeActions';
@@ -144,7 +145,9 @@ export function CanvasViewport() {
       return;
     }
     const handCanvas = handCanvasRef.current;
-    const renderer = new CanvasRenderer(canvas, engine, viewSource);
+    const renderer = new CanvasRenderer(canvas, engine, viewSource, {
+      onFrame: canvasFrames.record,
+    });
     renderer.setBackground(selectCanvasBackground(useEditorStore.getState()));
     const stopBackgroundSync = useEditorStore.subscribe((state) => {
       renderer.setBackground(selectCanvasBackground(state));

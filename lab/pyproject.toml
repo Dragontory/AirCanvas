@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aircanvas-lab"
+version = "1.0.0"
+description = "Offline tools for AirCanvas hand-landmark recordings: extraction, filter evaluation, plots."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2.0", "matplotlib>=3.8"]
+
+[project.optional-dependencies]
+# Landmark extraction from video (brings OpenCV with it).
+mediapipe = ["mediapipe>=1.4"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+aircanvas-lab = "aircanvas_lab.cli:main"
+
+[tool.setuptools]
+packages = ["aircanvas_lab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# Typographic characters (×, −, →, …) are intended in docstrings, comments and messages.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["aircanvas_lab", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["mediapipe", "mediapipe.*", "cv2", "matplotlib", "matplotlib.*"]
+ignore_missing_imports = true

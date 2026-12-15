@@ -32,9 +32,13 @@ describe('resolveShortcut', () => {
   });
 
   it('does not fire single-key shortcuts when a modifier is held', () => {
-    expect(resolveShortcut(key('p', { ctrlKey: true }))).toBeNull();
-    expect(resolveShortcut(key('p', { altKey: true }))).toBeNull();
-    expect(resolveShortcut(key('p', { shiftKey: true }))).toBeNull();
+    expect(resolveShortcut(key('e', { ctrlKey: true }))).toBeNull();
+    expect(resolveShortcut(key('e', { altKey: true }))).toBeNull();
+    expect(resolveShortcut(key('e', { shiftKey: true }))).toBeNull();
+    // Shift+P is its own shortcut (the performance panel), not the pen.
+    expect(resolveShortcut(key('p', { shiftKey: true }))).toEqual({
+      type: 'toggle-performance-panel',
+    });
   });
 
   it('accepts "?" regardless of the Shift state the layout needs', () => {

@@ -28,8 +28,10 @@ export interface AppSettings {
    * be turned off, for speech-input users whose dictation would trigger them.
    */
   readonly characterKeyShortcuts: boolean;
-  /** Camera, tracking and inference rates in a corner of the canvas. */
+  /** The developer performance panel over the canvas (saved under its original name). */
   readonly performanceOverlay: boolean;
+  /** Whether the performance panel shows every metric or only its summary line. */
+  readonly performancePanelExpanded: boolean;
   /** Whether the calibration wizard has been offered (it is offered once, when the camera starts). */
   readonly calibrationOffered: boolean;
   readonly calibration: CalibrationRecord | null;
@@ -39,6 +41,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: 'dark',
   characterKeyShortcuts: true,
   performanceOverlay: false,
+  performancePanelExpanded: true,
   calibrationOffered: false,
   calibration: null,
 };
@@ -47,6 +50,7 @@ interface SettingsActions {
   readonly setTheme: (theme: ThemePreference) => void;
   readonly setCharacterKeyShortcuts: (enabled: boolean) => void;
   readonly setPerformanceOverlay: (shown: boolean) => void;
+  readonly setPerformancePanelExpanded: (expanded: boolean) => void;
   readonly markCalibrationOffered: () => void;
   readonly setCalibration: (record: CalibrationRecord | null) => void;
 }
@@ -64,6 +68,9 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
   setPerformanceOverlay: (performanceOverlay) => {
     set({ performanceOverlay });
   },
+  setPerformancePanelExpanded: (performancePanelExpanded) => {
+    set({ performancePanelExpanded });
+  },
   markCalibrationOffered: () => {
     set({ calibrationOffered: true });
   },
@@ -77,6 +84,7 @@ export function selectAppSettings(state: SettingsState): AppSettings {
     theme: state.theme,
     characterKeyShortcuts: state.characterKeyShortcuts,
     performanceOverlay: state.performanceOverlay,
+    performancePanelExpanded: state.performancePanelExpanded,
     calibrationOffered: state.calibrationOffered,
     calibration: state.calibration,
   };

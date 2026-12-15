@@ -72,6 +72,8 @@ export type OverlayPainter = (
 export interface CanvasRendererOptions {
   /** Clock used to time cache rebuilds (injectable for tests). */
   readonly now?: () => number;
+  /** Told how long each frame took to draw (for the performance panel). */
+  readonly onFrame?: (durationMs: number, at: number) => void;
   /**
    * If a full cache rebuild took at most this long, it is repeated on every view change so the
    * canvas stays perfectly sharp while zooming. Slower documents instead show the cached bitmap
@@ -168,6 +170,7 @@ export class CanvasRenderer {
   private readonly now: () => number;
   private readonly rebakeBudgetMs: number;
   private readonly settleDelayMs: number;
+  private readonly onFrame: ((durationMs: number, at: number) => void) | null;
 
   private cssWidth = 0;
   private cssHeight = 0;
@@ -210,6 +213,7 @@ export class CanvasRenderer {
     this.now = options.now ?? (() => performance.now());
     this.rebakeBudgetMs = options.rebakeBudgetMs ?? 6;
     this.settleDelayMs = options.settleDelayMs ?? 140;
+    this.onFrame = options.onFrame ?? null;
     this.display = createSurface(canvas);
     const group = (): LayerGroup => ({
       surface: null,
@@ -298,6 +302,7 @@ export class CanvasRenderer {
     if (this.disposed) {
       return;
     }
+    const startedAt = this.now();
     const device = this.deviceMatrix();
     const layout = this.layout();
     this.ensureBake(device, layout);
@@ -357,6 +362,10 @@ export class CanvasRenderer {
       framesRendered: this.stats.framesRendered + 1,
       transformedFrames: this.stats.transformedFrames + (transformed ? 1 : 0),
     };
+    if (this.onFrame !== null) {
+      const endedAt = this.now();
+      this.onFrame(endedAt - startedAt, endedAt);
+    }
   }
 
   dispose(): void {

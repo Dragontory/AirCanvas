@@ -6,8 +6,12 @@ package-lock.json
 # Generated landmark fixtures (compact JSON, kept as written)
 src/test/fixtures/**/*.json
 
-# Generated benchmark tables (checked against the code by the test suite)
+# Generated benchmark tables (written by the bench scripts; the seeded ones are checked by tests)
 docs/benchmarks/
 
 # The bundled example drawing (written by `npm run example`, checked by the test suite)
 public/examples/
+
+# The Python lab: generated reference data, and its virtual environment if created in place
+lab/tests/data/
+lab/.venv/

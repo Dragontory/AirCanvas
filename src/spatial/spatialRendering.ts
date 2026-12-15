@@ -40,6 +40,8 @@ export interface SpatialRendererDeps {
   readonly canvas: HTMLCanvasElement;
   readonly engine: SpatialEngine;
   readonly store: StoreApi<SpatialViewStore>;
+  /** Told how long each frame took to draw (for the performance panel). */
+  readonly onFrame?: (durationMs: number, at: number) => void;
 }
 
 export type SpatialRendererFactory = (deps: SpatialRendererDeps) => Promise<SpatialRenderer>;

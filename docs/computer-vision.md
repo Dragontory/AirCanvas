@@ -5,7 +5,7 @@ This document describes how AirCanvas turns webcam frames into tracked, interpre
 iterations and are **not** described here yet.
 
 Everything runs in the browser on the user's machine. Frames never leave the device; see
-[Privacy](#privacy).
+[Privacy](#8-privacy).
 
 ## 1. Pipeline overview
 
@@ -218,7 +218,14 @@ inference device), so figures never mix two devices.
 before `captureTime`, the time until the result is drawn, or display scan-out. True motion-to-photon
 latency needs external measurement (for example a high-speed camera) and is not claimed anywhere.
 
-### Measured in this iteration (not representative of real hardware)
+The **developer performance panel** (`Shift+P`, added in iteration 11) shows the same values and
+two more that the session measures: **gesture processing** (main-thread time from a result to
+the end of the canvas response) and an **estimated processing latency** (from capture, or the
+frame callback, to the first animation frame after the result was applied; still not
+end-to-end). Definitions and the iteration 11 measurements are in
+[performance.md](performance.md).
+
+### Measured in iteration 3 (not representative of real hardware)
 
 Headless Chromium under WSL2, WebGL on SwiftShader, fake 720×382 camera at 30 fps fed from a still
 photo with two hands. Real Windows laptops with a hardware GPU are expected to differ

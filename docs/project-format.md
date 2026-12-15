@@ -267,7 +267,7 @@ strokes[0].brush: unsupported brush "spray" (expected pen, pencil, marker, highl
   second time as "refers to a layer that does not exist".
 - Clear messages for common mistakes: a file that is not JSON (with the parser's position), JSON
   that is not a project (its `format` is quoted), a hand-tracking recording opened by mistake
-  ("Open it from Hand tracking → Playback"), and a file from a **newer** version ("saved by a newer
+  ("To play it, use Play a recording… in Hand tracking → Recording"), and a file from a **newer** version ("saved by a newer
   version of AirCanvas (format version 5). This version can open format 4 and older").
 - **Limits** keep a hostile or damaged file from exhausting memory: 200 MB per file, 200,000
   strokes, 10,000,000 samples, 32 layers.

@@ -1,3 +1,16 @@
+/** Median and 95th percentile of a set of samples. */
+export interface Percentiles {
+  readonly p50: number;
+  readonly p95: number;
+}
+
+/** The median and 95th percentile of the samples in `stats`, or null when it is empty. */
+export function percentiles(stats: RollingStats): Percentiles | null {
+  const p50 = stats.percentile(50);
+  const p95 = stats.percentile(95);
+  return p50 === null || p95 === null ? null : { p50, p95 };
+}
+
 /** Fixed-size window of recent samples with order statistics (for latency readouts). */
 export class RollingStats {
   private readonly capacity: number;

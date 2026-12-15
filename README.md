@@ -3,37 +3,40 @@
 **Draw beyond the screen.**
 
 AirCanvas is a real-time drawing studio for the browser, built to be controlled with your hands
-through an ordinary webcam. Everything runs locally: no accounts, no cloud inference, and webcam
-frames never leave your machine.
+through an ordinary webcam. Everything runs locally: no accounts, no cloud inference, no paid
+APIs and no GPU required, and webcam frames never leave your machine.
 
 [![CI](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/AirCanvas/actions/workflows/ci.yml)
 
-> **Project status: early development, iteration 10 of 11.** The 2D drawing studio works with
-> mouse, pen and touch, with **layers**, **automatic saving in the browser** and **PNG, SVG and
-> project-file export**. The webcam pipeline tracks up to two hands locally, and you can **draw,
-> erase, pan, change tools and colours, undo and clear without touching the computer**. An **AR
-> mode** draws over your live camera image, and optional **smart shapes** turn rough outlines
-> into clean ones. A **3D mode** draws tubes in space and exports **GLB** models. New in
-> iteration 10: **replay** of how a drawing was made (with undo, erasing and layer changes) and
-> **timelapse video** export, a bundled **example drawing**, a **Settings** dialog whose choices
-> are **remembered between sessions**, a light theme, a performance overlay and a **calibration
-> wizard** for your hand. Hand gestures, AR, 3D mode and calibration have been verified with real
-> MediaPipe fixtures, still photos and a test pattern played as a fake camera, and synthetic
-> recordings, **not yet with a physical webcam**. See [ROADMAP.md](ROADMAP.md) for exactly what
-> exists and what is next.
+> **Project status: version 1.0, all 11 planned iterations complete.** A full 2D drawing studio
+> (mouse, pen, touch; layers; autosave; PNG, SVG and project export), local **two-hand tracking**
+> with gestures for drawing, erasing, panning, menus, zoom and clearing, an **AR mode** over the
+> live camera, a **3D mode** with GLB export, **replay and timelapse video**, persistent
+> **settings** with a **calibration wizard**, a **developer performance panel** with in-app
+> benchmarks, and an optional **Python lab** for offline analysis.
+>
+> **How it was verified:** 926 automated tests and 45 lab tests; scripted runs of the production
+> build in headless Chromium, with Chromium's fake camera (still photographs of hands, a test
+> pattern) and synthetic landmark recordings standing in for a webcam; and a clean install,
+> test run, build and launch **on Windows**. It has **not yet been used with a physical webcam**:
+> gesture thresholds, smoothing and performance on real cameras and GPUs are unverified. See
+> [Known limitations](#known-limitations) and [docs/testing.md](docs/testing.md).
 
-![AirCanvas in iteration 10, the replay player paused at 62% of the bundled example drawing "Harbour at dusk": a coral sun ring over three translucent amber glow bands, a white horizon line and blue waves, with a grey scribble on the right that a later eraser stroke will cut; the bottom bar shows restart and play buttons, 0:21 of 0:34, the scrubber, speeds from 0.5× to 16×, and the Skip idle time and Show cursor switches](docs/images/replay-iteration-10.png)
+| Mouse drawing                                                                                                                                                                        | Hand gestures (synthetic landmarks)                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ![Drawing with the mouse: a white wave, a coral loop and an amber sun with rays appear stroke by stroke, then an undo and a redo](docs/images/demo-mouse-drawing.gif)                | ![Hand control from a synthetic landmark recording: a pinch draws a white stroke, the open-palm radial menu switches the colour to coral, a second stroke is drawn, then both hands pinch and spread to zoom and rotate the canvas, the brush size changes, both palms and a thumbs up clear the canvas, and the menu's undo brings the strokes back. The camera preview shows the two synthetic hand skeletons](docs/images/demo-gestures-synthetic.gif) |
+| **3D mode**                                                                                                                                                                          | **Replay**                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ![3D mode: three coloured rings at increasing depth and a yellow wave between them, orbited step by step around the vertical axis over a ground grid](docs/images/demo-3d-orbit.gif) | ![The replay player rebuilding the bundled example drawing "Harbour at dusk" stroke by stroke at 4× speed](docs/images/demo-replay.gif)                                                                                                                                                                                                                                                                                                                   |
 
-<sub>Screenshot of the running application (iteration 10, production build, headless Chromium,
-1440×860): **Replay drawing** on the bundled example, paused by a test script at 62% with skip
-idle time on. The example was generated by a script through the real drawing engine (see
-[docs/replay.md](docs/replay.md#7-the-bundled-example-drawing)), not drawn by hand. Earlier
-screenshots, including 3D mode (iteration 9) and AR mode (iteration 8), are in
-[docs/images](docs/images).</sub>
+<sub>Recorded from the production build in headless Chromium (software WebGL), frame by frame with
+Playwright, and labelled in each GIF. The gesture GIF plays a **generated** landmark recording
+through the real tracking pipeline; it is not a webcam capture. The 3D GIF orbits in fixed
+right-drag steps because the software renderer was too slow to film the turntable live. More
+screenshots are in [docs/images](docs/images).</sub>
 
 ## Features
 
-### Available now
+### Drawing studio
 
 - **Drawing studio:** an infinite canvas, grouped tool rail, context-aware inspector and status
   bar. It opens straight into a usable workspace.
@@ -91,32 +94,7 @@ screenshots, including 3D mode (iteration 9) and AR mode (iteration 8), are in
   is HiDPI, and the canvas does no work while idle.
 - **Keyboard first:** shortcuts for every tool, view and edit action, plus a built-in reference (`?`).
 
-#### Replay, settings and calibration (iteration 10)
-
-- **Replay:** watch how a drawing was made (`Shift+R`), stroke by stroke at the speed it was
-  drawn, including undo and redo, erasing, moves, shape conversions and layer changes, each with
-  a short caption. Play and pause, restart, scrub, 0.5×–16× speed, **skip idle time**, an
-  optional cursor and a progress readout. Replay runs on its own copy and never changes the
-  drawing. The edit history it needs is saved with the drawing (project format version 4);
-  older drawings replay their strokes in drawing order.
-- **Timelapse video:** record the replay as a 15 s, 30 s or 1 min WebM (or MP4, depending on the
-  browser) video at 720p or 1080p with the browser's own `MediaRecorder`. Recording runs in real
-  time and can be cancelled.
-- **Example drawing:** **Drawings → Open example** opens _Harbour at dusk_, a small drawing whose
-  history includes every kind of replayed change, so you can try replay straight after cloning.
-- **Settings** (`Ctrl+,` or the gear): theme (dark, light or system), camera, resolution, mirror,
-  tracking sensitivity, landmark visibility, drawing hand, pinch threshold, hold durations,
-  drawing region, smoothing, performance overlay and single-key shortcuts. All settings are
-  **saved in this browser** and restored next time; **Reset to defaults** is one click.
-- **Calibration wizard** (optional, skippable, repeatable): camera position, open hand, pinch,
-  release, comfortable drawing area, then a cursor test. It measures your pinch and your reach
-  and shows the result before you save it. Offered once when the camera first starts.
-- **Performance overlay:** camera and tracking rates, inference and frame → hands medians and
-  dropped frames over the canvas. These are pipeline timings, not end-to-end latency.
-- **Graceful camera errors:** a blocked, missing, busy or unplugged camera, or a browser without
-  camera support, gets a plain explanation and a **Try again** (also inside the wizard).
-
-#### Hand tracking (iteration 3)
+### Hand tracking
 
 - **Local webcam tracking:** MediaPipe Hand Landmarker finds 21 landmarks on up to two hands, in a
   Web Worker so the UI never waits for inference. The model and runtime are served from your own
@@ -136,7 +114,7 @@ screenshots, including 3D mode (iteration 9) and AR mode (iteration 8), are in
 - **Privacy guard:** MediaPipe's built-in usage-metrics upload is blocked, and the panel counts
   blocked requests.
 
-#### Cursor smoothing (iteration 4)
+### Cursor smoothing
 
 - **Filtered cursor per hand:** each hand's index fingertip is filtered on its own, in units of
   image height so every direction behaves the same. The filter restarts after tracking loss, so the
@@ -154,7 +132,7 @@ screenshots, including 3D mode (iteration 9) and AR mode (iteration 8), are in
   ([results](docs/benchmarks/filter-benchmark.md)). A test keeps the published numbers in step with
   the code.
 
-#### Hands-free drawing (iteration 5)
+### Hands-free drawing
 
 | Gesture     | How                              | Action                                                      |
 | ----------- | -------------------------------- | ----------------------------------------------------------- |
@@ -166,7 +144,7 @@ screenshots, including 3D mode (iteration 9) and AR mode (iteration 8), are in
 | Thumbs up   | Thumb up, fingers folded, hold   | Confirm (clearing the canvas), or accept a suggested shape  |
 | Fist        | (while asked to confirm)         | Cancel                                                      |
 
-#### Radial menu and two hands (iteration 6)
+### Radial menu and two hands
 
 | With two hands                  | Action                                                          |
 | ------------------------------- | --------------------------------------------------------------- |
@@ -205,34 +183,87 @@ screenshots, including 3D mode (iteration 9) and AR mode (iteration 8), are in
 - **Gesture guide:** a compact card, toggled with `G` or the hand button in the top bar.
 - Details: [docs/gesture-recognition.md](docs/gesture-recognition.md).
 
-### Planned
+### Replay, settings and calibration
 
-Developer performance panel with measured benchmarks · optional Python lab · Windows setup script
-and release polish. Each item is scheduled in [ROADMAP.md](ROADMAP.md).
+- **Replay:** watch how a drawing was made (`Shift+R`), stroke by stroke at the speed it was
+  drawn, including undo and redo, erasing, moves, shape conversions and layer changes, each with
+  a short caption. Play and pause, restart, scrub, 0.5×–16× speed, **skip idle time**, an
+  optional cursor and a progress readout. Replay runs on its own copy and never changes the
+  drawing. The edit history it needs is saved with the drawing (project format version 4);
+  older drawings replay their strokes in drawing order.
+- **Timelapse video:** record the replay as a 15 s, 30 s or 1 min WebM (or MP4, depending on the
+  browser) video at 720p or 1080p with the browser's own `MediaRecorder`. Recording runs in real
+  time and can be cancelled.
+- **Example drawing:** **Drawings → Open example** opens _Harbour at dusk_, a small drawing whose
+  history includes every kind of replayed change, so you can try replay straight after cloning.
+- **Settings** (`Ctrl+,` or the gear): theme (dark, light or system), camera, resolution, mirror,
+  tracking sensitivity, landmark visibility, drawing hand, pinch threshold, hold durations,
+  drawing region, smoothing, the performance panel and single-key shortcuts. All settings are
+  **saved in this browser** and restored next time; **Reset to defaults** is one click.
+- **Calibration wizard** (optional, skippable, repeatable): camera position, open hand, pinch,
+  release, comfortable drawing area, then a cursor test. It measures your pinch and your reach
+  and shows the result before you save it. Offered once when the camera first starts.
+- **Graceful camera errors:** a blocked, missing, busy or unplugged camera, or a browser without
+  camera support, gets a plain explanation and a **Try again** (also inside the wizard).
+
+### Performance panel and benchmarks
+
+- **Developer performance panel** (`Shift+P`, or Settings → General): camera, hand detection
+  and canvas frame rates, inference, gesture-processing and render times, dropped frames,
+  frame → hands and capture → hands times, an estimated processing latency, stroke and point
+  counts and the JavaScript heap. Every value has a written definition in the panel, timings
+  are medians and 95th percentiles, unmeasured values show a dash, and **Copy as Markdown**
+  exports a report. The latency estimate is labelled as processing only, not end-to-end.
+- **Rendering benchmark** (from the panel or Settings): four fixed scenes drawn by the real
+  renderer on a separate canvas (live pen and pencil strokes over 1,500 strokes, erasing, and
+  zooming over 6,000 strokes), with frame rates, render-time percentiles and cache rebuilds.
+- **CPU benchmark** (`npm run bench:cpu`): the hand pipeline per frame, shape recognition,
+  saving and opening a 5,000-stroke project, and replay seeking, timed in Node.
+- **Measured results**, the environment they were measured in, and what was not measured:
+  [docs/performance.md](docs/performance.md).
+
+### Python lab (optional)
+
+- **Extract** hand landmarks from video files or images with MediaPipe's Python package and the
+  same model, into the app's recording format, which the app plays back.
+- **Evaluate** the app's cursor filters on a recording (roughness, lag, plots of the fingertip
+  and pinch ratio). The filters and hand measurements are NumPy ports **checked against values
+  computed by the app's TypeScript code**.
+- Typed (mypy strict), linted (ruff) and tested (pytest), with a CI job. Not needed to use the
+  app. Details: [lab/README.md](lab/README.md).
 
 ## Quick start
 
-**Requirements:** [Node.js](https://nodejs.org/) 22.12 or newer (npm 10+), and a current desktop
-browser (Chrome, Edge, Firefox or Safari).
+**Requirements:** [Node.js](https://nodejs.org/) **22.22.2 or newer** (22 LTS), 24.15 or newer,
+or 26 and later, with the npm it includes (the test tools set this minimum, and installs stop
+with an engine error on older versions); a current desktop browser (Chrome or Edge: the app was
+tested in Chromium; Firefox and Safari have not been tried); and a webcam for hand tracking.
 
 ### Windows (PowerShell)
 
 ```powershell
 git clone https://github.com/Dragontory/AirCanvas.git
 cd AirCanvas
-npm install
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Start
+```
+
+`scripts\setup.ps1` checks Node.js and npm, runs `npm ci`, downloads and verifies the hand model,
+and with `-Start` launches the app. `-CheckOnly` only checks the prerequisites, `-SkipModel`
+skips the model, and `-WithLab` (plus `-WithMediaPipe`) also sets up the Python lab in
+`lab\.venv`. The same by hand:
+
+```powershell
+npm ci
 npm run setup:model
 npm run dev
 ```
 
-### macOS / Linux
+### macOS / Linux / WSL
 
 ```bash
 git clone https://github.com/Dragontory/AirCanvas.git
 cd AirCanvas
-npm install
-npm run setup:model
-npm run dev
+bash scripts/setup.sh --start      # or: npm ci && npm run setup:model && npm run dev
 ```
 
 Then open the URL Vite prints (normally <http://localhost:5173>).
@@ -242,12 +273,23 @@ checksum (the binary is not committed). After that everything works offline. Dra
 the model; only hand tracking needs it. Behind a proxy, download the URL in
 `src/tracking/modelManifest.json` with a browser and run `npm run setup:model -- --from <file>`.
 
-To build and serve an optimised production bundle:
+To build and serve an optimised production bundle (faster, and what the measurements used):
 
 ```bash
 npm run build
-npm run preview
+npm run preview      # http://localhost:4173
 ```
+
+### From clone to drawing with your hands
+
+1. Run the setup above and open the app. Draw with the mouse to check the canvas.
+2. Press `C` (or the camera button) and allow camera access. Your hands appear with a skeleton in
+   the preview window.
+3. Accept the one-minute **calibration** offer (or later: Settings → Calibration).
+4. Hold up your index finger to move the ring cursor; **pinch** thumb and index to draw.
+5. Press `G` for the gesture guide, `A` for AR mode, `D` for 3D mode and `Shift+R` to replay.
+
+A 90-second walkthrough for showing it to others: [docs/demo.md](docs/demo.md).
 
 ## Usage
 
@@ -256,6 +298,14 @@ left rail, then adjust its size, opacity and colour in the inspector on the righ
 also holds the canvas background and grid settings. Scroll to pan, hold Ctrl (⌘ on macOS) and
 scroll to zoom, and hold Alt and scroll to rotate. The zoom and rotation controls sit at the
 bottom right.
+
+### Drawing modes
+
+| Mode   | Switch                        | What you draw on                                                 | Exports                                                       |
+| ------ | ----------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| Canvas | **Canvas** (or `A`/`D` again) | an infinite 2D canvas with layers, zoom, pan and rotation        | PNG, transparent PNG, SVG, project                            |
+| AR     | **AR** or `A`                 | the live, mirrored camera image (screen-anchored ink, freezable) | camera-and-drawing PNG, transparent drawing PNG, SVG, project |
+| 3D     | **3D** or `D`                 | a drawing plane in a 3D scene, at a depth you choose             | GLB model, PNG of the view (opaque or transparent), project   |
 
 ### Layers, saving and export
 
@@ -353,7 +403,7 @@ file is downloaded when it finishes. To try it without drawing, open **Drawings*
 ### Settings and calibration
 
 Open **Settings** with the gear in the top bar or `Ctrl+,`. **General** holds the theme, the
-performance overlay and **Reset to defaults…**; **Camera & tracking** and **Hands & gestures**
+performance panel, the rendering benchmark and **Reset to defaults…**; **Camera & tracking** and **Hands & gestures**
 hold the same controls as the side panel's Hand tracking tab; **Keyboard** can turn off
 single-key shortcuts (useful with speech input or if keys trigger by accident; shortcuts with
 `Ctrl`/`⌘` keep working). Every change is saved in this browser at once.
@@ -372,6 +422,15 @@ polygon or straight line; when it is recognised, a dashed preview and a chip app
 `Enter`, click **Convert** or hold a thumbs up to replace your stroke with the clean shape (undo
 brings your stroke back). Press `Esc`, click **Keep**, or just keep drawing to leave it as it
 is. **Sensitivity** decides how rough a shape may be.
+
+### Performance panel
+
+Press `Shift+P` (or Settings → General → **Performance panel**). The panel sits at the top left
+of the canvas; collapse it with its chevron or hide it with ×. Start the camera to fill in the
+tracking values. **How each value is measured** lists the definitions, **Copy as Markdown**
+copies a report, and **Rendering benchmark…** runs the four benchmark scenes (keep the tab
+visible while it runs, about 17 seconds). Strokes cannot be started under the panel, so hide
+it while drawing in that corner.
 
 ### Keyboard shortcuts
 
@@ -394,6 +453,7 @@ is. **Sensitivity** decides how rough a shape may be.
 | Export                                | `Ctrl+Shift+E`                   | `⌘⇧E`              |
 | Replay drawing (Canvas / AR)          | `Shift+R`                        | `⇧R`               |
 | Settings                              | `Ctrl+,`                         | `⌘,`               |
+| Show / hide the performance panel     | `Shift+P`                        | `⇧P`               |
 | Cancel current action, or deselect    | `Esc`                            | `Esc`              |
 | Zoom in / out                         | `Ctrl+=` / `Ctrl+-`              | `⌘=` / `⌘-`        |
 | Zoom at cursor                        | `Ctrl` + wheel, or pinch         | `⌘` + wheel        |
@@ -432,8 +492,8 @@ fit (`Shift+1`) and turn the view (`,` `.`), and these are added:
 
 All processing happens in the browser. Hand tracking runs MediaPipe's Hand Landmarker via
 WebAssembly (with an optional WebGL GPU delegate) in a Web Worker, so there is no server, no frame
-streaming, and exactly one owner of the camera. The reasoning, including why a Python/FastAPI backend was considered and rejected, is in
-[docs/architecture.md](docs/architecture.md).
+streaming, and exactly one owner of the camera. The reasoning, including why a Python/FastAPI
+backend was considered and rejected, is in [docs/architecture.md](docs/architecture.md).
 
 ```mermaid
 flowchart LR
@@ -456,28 +516,34 @@ flowchart LR
   Spatial -- "changes" --> Projects
   Engine["Drawing engine<br/>layers · document · commands · history · selection"] -- "change events" --> Renderer["Canvas renderer<br/>background · layer caches · previews · overlays"]
   Engine -- "changes" --> Projects["Project manager<br/>autosave · recovery · export"]
+  Engine -- "timeline" --> Replay["Replay<br/>player · timelapse recorder"]
   Projects <--> DB[("IndexedDB")]
   View --> Renderer
   Engine -- "discrete snapshots" --> UI["React UI"]
   Store["Editor store<br/>tool · colour · canvas · panels"] --> Pointer
   Store --> UI
   Store --> Renderer
+  Settings["Settings store<br/>localStorage"] --> Session
+  Session -- "timings" --> Perf["Performance panel<br/>rates · timings · counts"]
+  Renderer -- "frame times" --> Perf
+  Three -- "frame times" --> Perf
+  Session -.->|"landmark recordings (JSON)"| Lab["Python lab (offline)<br/>extract · evaluate · plots"]
 ```
 
 ### Tech stack
 
-| Area      | Technology                                                                         |
-| --------- | ---------------------------------------------------------------------------------- |
-| UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)     |
-| State     | Zustand 5 (UI state) + framework-free drawing engine (document state)              |
-| Rendering | Canvas 2D: three layer caches, adaptive re-rasterisation under view transforms     |
-| 3D        | Three.js 0.187 (plain, lazy-loaded), GLB via `GLTFExporter`                        |
-| Storage   | IndexedDB (drawings), localStorage (settings); versioned JSON project format       |
-| Export    | PNG, SVG, GLB, project JSON; timelapse video via the browser's `MediaRecorder`     |
-| Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom         |
-| CI        | GitHub Actions on Ubuntu and Windows                                               |
-| Tracking  | MediaPipe Tasks Vision 1.4 (WASM / WebGL) in a Web Worker, local model and runtime |
-| Planned   | Optional Python lab                                                                |
+| Area      | Technology                                                                           |
+| --------- | ------------------------------------------------------------------------------------ |
+| UI        | React 19, TypeScript 6 (strict), Tailwind CSS 4, Lucide icons, Inter (bundled)       |
+| State     | Zustand 5 (UI state) + framework-free drawing engine (document state)                |
+| Rendering | Canvas 2D: three layer caches, adaptive re-rasterisation under view transforms       |
+| 3D        | Three.js 0.187 (plain, lazy-loaded), GLB via `GLTFExporter`                          |
+| Tracking  | MediaPipe Tasks Vision 1.4 (WASM / WebGL) in a Web Worker, local model and runtime   |
+| Storage   | IndexedDB (drawings), localStorage (settings); versioned JSON project format         |
+| Export    | PNG, SVG, GLB, project JSON; timelapse video via the browser's `MediaRecorder`       |
+| Tooling   | Vite 8, ESLint 10 (type-aware), Prettier, Vitest 5, Testing Library, jsdom           |
+| Lab       | Python 3.11+, NumPy, Matplotlib, MediaPipe and OpenCV (optional); pytest, ruff, mypy |
+| CI        | GitHub Actions: app on Ubuntu and Windows, lab on Ubuntu and Windows                 |
 
 ### Project structure
 
@@ -507,32 +573,99 @@ src/
   hands/       Landmark topology, hand model, identity tracking, cursor filtering, recordings
   signal/      Filters (EMA, One Euro, Kalman), presets, Catmull-Rom, RDP, stroke conditioner,
                synthetic benchmark
+  perf/        Frame monitor, metric definitions and reports, rendering and CPU benchmarks
   state/       Zustand editor and view stores, tool model, palette, pointer readout
   components/  UI: layout, canvas, inspector, layers, project, dialogs, replay, settings,
-               tracking, spatial, primitives
+               tracking, spatial, perf, primitives
   hooks/       Fullscreen, keyboard shortcuts, draft inputs, saving on page hide/close
-  test/        Test setup, canvas stub, fake camera and worker, synthetic and real hand fixtures
-docs/          Technical documentation; benchmarks/ holds generated results
-scripts/       setup-model.mjs (model download with checksum), bench-filters.mjs and
-               bench-shapes.mjs (generated benchmarks), make-example.mjs (example drawing)
-public/        examples/ holds the generated example drawing
+  test/        Test setup, canvas stub, fake camera and worker, synthetic and real hand
+               fixtures, reference data for the lab
+lab/           Optional Python lab: aircanvas_lab package, tests, pinned requirements
+docs/          Technical documentation; benchmarks/ holds generated results, images/ screenshots
+scripts/       setup.ps1 / setup.sh (one-step setup), setup-model.mjs (model download with
+               checksum), bench-*.mjs (benchmarks), make-example.mjs (example drawing),
+               make-lab-reference.mjs (lab reference data)
+public/        examples/ holds the generated example drawing; models/ receives the hand model
 vite/          Vite plugin serving the MediaPipe WASM runtime locally
 ```
 
+## Configuration
+
+Almost everything is configured in the app, in **Settings** (`Ctrl+,`): theme, camera and
+resolution, mirroring, tracking sensitivity and inference device, landmarks, drawing hand,
+pinch threshold, hold durations, drawing region, smoothing, the performance panel and
+single-key shortcuts. Settings are stored in this browser's `localStorage` under
+`aircanvas:settings` (**Reset to defaults…** clears them); drawings are stored in IndexedDB
+(database `aircanvas`). Nothing is configured through environment variables.
+
+| What                    | Where                                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Hand model file and URL | `src/tracking/modelManifest.json` (pinned size and SHA-256); `npm run setup:model -- --from <file>` installs a downloaded copy  |
+| Tracker defaults        | `src/tracking/protocol.ts` (`DEFAULT_TRACKER_OPTIONS`: two hands, confidences 0.5)                                              |
+| Gesture thresholds      | `src/gestures/settings.ts` and `src/gestures/classifier.ts` (initial values; users adjust them in the app)                      |
+| Smoothing ranges        | `src/signal/smoothing.ts` (`SMOOTHING_RANGES`, tuned with `npm run bench:filters`)                                              |
+| Dev server port         | `npm run dev -- --port 3000`; the camera needs `localhost` or HTTPS, so avoid `--host` on a network address without HTTPS       |
+| Content Security Policy | `vite.config.ts` sets `connect-src 'self'` for the dev and preview servers; set the same header if you host the build elsewhere |
+
 ## Development
 
-| Script                  | Purpose                                                             |
-| ----------------------- | ------------------------------------------------------------------- |
-| `npm run dev`           | Start the dev server with hot reload                                |
-| `npm run setup:model`   | Download and verify the hand model                                  |
-| `npm run bench:filters` | Regenerate the synthetic filter benchmark (`-- --check` to verify)  |
-| `npm run bench:shapes`  | Regenerate the shape-recognition benchmark (`-- --check` to verify) |
-| `npm run example`       | Regenerate the bundled example drawing (`-- --check` to verify)     |
-| `npm test`              | Run the test suite once                                             |
-| `npm run test:watch`    | Run tests in watch mode                                             |
-| `npm run check`         | Typecheck, lint, format check and tests                             |
-| `npm run build`         | Typecheck and build to `dist/`                                      |
-| `npm run format`        | Format all files with Prettier                                      |
+| Script                  | Purpose                                                              |
+| ----------------------- | -------------------------------------------------------------------- |
+| `npm run dev`           | Start the dev server with hot reload                                 |
+| `npm run setup:model`   | Download and verify the hand model                                   |
+| `npm run check`         | Typecheck, lint, format check and tests: the full local quality gate |
+| `npm test`              | Run the test suite once (`npm run test:watch` to watch)              |
+| `npm run build`         | Typecheck and build to `dist/` (`npm run preview` serves it)         |
+| `npm run format`        | Format all files with Prettier                                       |
+| `npm run bench:filters` | Regenerate the synthetic filter benchmark (`-- --check` to verify)   |
+| `npm run bench:shapes`  | Regenerate the shape-recognition benchmark (`-- --check` to verify)  |
+| `npm run bench:cpu`     | Time the CPU hot paths on this machine (`-- --print` to only print)  |
+| `npm run example`       | Regenerate the bundled example drawing (`-- --check` to verify)      |
+| `npm run lab:reference` | Regenerate the lab's reference data (`-- --check` to verify)         |
+
+## Testing
+
+```bash
+npm run check        # typecheck + lint + format check + 926 tests (Vitest, jsdom)
+npm run build        # production build
+cd lab && pytest     # optional Python lab: 39 core tests (+6 with MediaPipe and photos)
+```
+
+- **Unit and integration tests** cover the math, drawing engine, renderer (with a recording
+  canvas stub), project format and storage, filters, hand model, gestures (with real MediaPipe
+  landmarks from five photographs and synthetic hands), the tracking session with a fake
+  worker and camera, AR, 3D, replay, settings, calibration, the performance panel and the
+  benchmarks' logic, and the full app (React Testing Library).
+- **Generated files are checked against their generators**: the filter and shape benchmarks,
+  the example drawing and the lab's reference data fail the test suite when out of date.
+- **Real-browser checks** of the production build were run in headless Chromium with
+  Playwright scripts kept outside the repository; the fake camera and synthetic landmark
+  recordings stood in for a webcam. Each iteration's results, including defects they found,
+  are logged in [docs/testing.md](docs/testing.md).
+- **CI** runs the static checks, the tests and the build on Ubuntu and Windows, and the lab's
+  checks on both.
+
+## Performance
+
+Measured on one machine (WSL2 on an Intel Core i9-12900HK laptop, headless Chromium with software
+WebGL, Chromium's fake camera, CPU inference). Full method, definitions and caveats:
+[docs/performance.md](docs/performance.md).
+
+| Measure                                           | Result                        |
+| ------------------------------------------------- | ----------------------------- |
+| Canvas frame rate in the rendering benchmark      | 59.5–60.2 fps (display limit) |
+| Render time per frame, live stroke over 1,500     | 0.1–0.2 ms median, 0.3 ms p95 |
+| Render time per frame, zoom/pan over 6,000        | 0.1 ms median, ≤ 0.3 ms p95   |
+| Hand detection rate (CPU delegate, 30 fps camera) | 10–15 fps                     |
+| MediaPipe inference per frame (CPU, WebAssembly)  | 54–70 ms median               |
+| Gesture processing per result                     | 0.2 ms median                 |
+| Estimated processing latency (not end-to-end)     | 73–96 ms median               |
+| Main-thread heap over 3 min, camera on            | 7.2 → 7.7 MB                  |
+
+Rendering met the 30 fps target with a wide margin; hand detection did not on the software CPU
+path, which is why camera frames are dropped instead of queued. Physical webcams, real GPUs,
+Windows browsers and end-to-end latency have **not** been measured: use `Shift+P`, the
+rendering benchmark and `npm run bench:cpu` on your machine.
 
 ## Documentation
 
@@ -555,8 +688,12 @@ vite/          Vite plugin serving the MediaPipe WASM runtime locally
   camera, hands in 3D, GLB export, limitations
 - [Replay and timelapse](docs/replay.md): the edit timeline, replay timing and idle skipping,
   playing without touching the drawing, timeline storage, timelapse video, the example drawing
+- [Performance](docs/performance.md): design for real time, metric definitions, benchmarks,
+  measured results and targets ([CPU timing](docs/benchmarks/cpu-timing.md))
+- [Python lab](lab/README.md): landmark extraction, filter evaluation, tests
+- [Demo walkthrough](docs/demo.md): a 90-second script
 - [Testing](docs/testing.md): strategy, stubs, real-browser verification log
-- [Roadmap](ROADMAP.md): iteration plan and progress
+- [Roadmap](ROADMAP.md): iteration plan, progress and decision log
 
 ## Privacy
 
@@ -567,27 +704,36 @@ Google about once a minute); AirCanvas blocks it inside the tracking worker and 
 panel. Landmark recordings are saved only when you choose to, and contain coordinates, not images.
 Drawings are stored in your browser's IndexedDB and leave it only when you export them.
 Settings (including the calibration result and the chosen camera's per-site id) are kept in
-`localStorage`. Timelapse videos are made from the drawing, never from the camera.
+`localStorage`. The optional Python lab also runs offline; it reads video files you give it and
+writes landmark coordinates only. Timelapse videos are made from the drawing, never from the camera.
 In AR mode, frozen camera images stay in memory and are never saved; a camera image is written to
 a file only when you choose the **Camera and drawing** export.
-Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
+Details: [docs/computer-vision.md](docs/computer-vision.md#8-privacy).
 
-## Known limitations (iteration 10)
+## Known limitations
 
-- **Calibration has not been tried with a physical webcam.** The wizard was driven by a
-  synthetic landmark recording through the real tracking pipeline, and its camera view was seen
-  with Chromium's fake camera (a test pattern without hands). How well its pinch and region
-  measurements suit real hands is unverified.
+- **No physical webcam has been used yet.** Hand tracking, gestures, AR, 3D hand input and
+  calibration were verified with real MediaPipe output for five photographs, Chromium's fake
+  camera (still photographs and a test pattern) and synthetic landmark recordings. Gesture
+  thresholds, the smoothing presets and the calibration's measurements may need adjusting with
+  real hands, lighting and cameras.
+- **Performance was measured in one environment only** (headless Chromium on WSL2, software
+  WebGL, CPU inference; see [docs/performance.md](docs/performance.md)). Real GPUs, Windows
+  browsers, end-to-end latency, 3D frame rates and long sessions are unmeasured.
+- **On Windows**, a clean copy was installed with `scripts/setup.ps1`, tested (`npm run check`),
+  built and launched with Windows Chrome; drawing and hand tracking were not exercised there.
+- The **performance panel** covers the top-left corner of the canvas while it is shown.
+- The **Python lab's video extraction** was tried on clips made from a still photograph, not on
+  a real video of a moving hand, and the lab was run on Linux only.
 - **Timelapse videos have no seek index.** `MediaRecorder` WebM files play from start to end
   but some players cannot seek in them or show their length; remux with
   `ffmpeg -i in.webm -c copy out.webm` if needed. Recording runs in real time, and was checked in
   Chromium only. The video's frame rate depends on the machine keeping up.
 - Replay covers the 2D drawing. The 3D scene, view changes and tool choices are not replayed.
-  Drawings saved before this version replay their strokes in drawing order, without their
+  Drawings saved in project format 3 or older replay their strokes in drawing order, without their
   erasing, undo or layer changes.
 - The light theme changes the app's interface, not drawings: a drawing's own background stays as
   chosen.
-
 - **3D mode is untested with a physical webcam and a real GPU.** It was verified in headless
   Chromium with software WebGL (SwiftShader), with the mouse and with synthetic hand recordings.
   The frame rate with large scenes has not been measured. Depth is never measured from the
@@ -595,7 +741,6 @@ Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 - In 3D, strokes cannot be selected, moved or recoloured, the eraser removes whole strokes, and
   there are no layers or shapes. GLB files were checked by parsing them, not yet in Blender or
   another viewer.
-
 - **AR mode is screen-anchored.** Ink stays where it was drawn on the screen; nothing tracks
   the scene, so if the camera moves the image moves under the drawing. AR mode has been tried
   only with Chromium's fake camera (still photos), **not with a physical webcam**, so the delay
@@ -614,8 +759,6 @@ Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
   canvas around (switch off **Rotate with two hands** to avoid it).
 - The smoothing presets were tuned on **synthetic** noise. They have not been checked against a
   physical webcam and may need retuning.
-- Hand tracking has been verified with Chromium's fake camera (still photos), **not yet with a
-  physical webcam**. Performance on real Windows hardware has not been measured.
 - Drawings are stored in this browser profile only. Browsers may delete site data under storage
   pressure, and clearing site data deletes them: export a project file to keep a backup.
 - Two tabs editing the same drawing overwrite each other's saves (the last save wins).
@@ -634,12 +777,34 @@ Details: [docs/computer-vision.md](docs/computer-vision.md#privacy).
 
 ## Troubleshooting
 
-- **`npm install` fails with an engine error:** upgrade to Node.js 22.12 or newer (`node --version`).
-- **PowerShell says running scripts is disabled:** run
+- **`npm ci` fails with `EBADENGINE`:** your Node.js is older than the test tools need. Install
+  the current Node.js LTS (22.22.2 or newer) from <https://nodejs.org/> and open a new terminal;
+  `node --version` shows what you have. `scripts/setup.ps1 -CheckOnly` checks this for you.
+- **PowerShell says running scripts is disabled:** run the setup script as shown
+  (`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`), or run
   `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use `npm.cmd` instead of `npm`.
+- **The model download fails** (proxy or firewall): download the URL in
+  `src/tracking/modelManifest.json` with a browser, then `npm run setup:model -- --from <file>`.
 - **Port 5173 is already in use:** Vite picks the next free port automatically; use the URL it prints.
+- **The camera works but the cursor lags:** open the performance panel (`Shift+P`). If _Hand
+  detection_ is far below _Camera_, inference is the bottleneck: try **Inference: GPU** (Hand
+  tracking → Hand tracker), a lower resolution, or closing other heavy tabs.
 - **Camera or tracking problems:** see the
   [Windows troubleshooting table](docs/computer-vision.md#windows-troubleshooting).
+- **Python lab:** see [lab/README.md](lab/README.md#install) (MediaPipe wheels, `libgles2` on
+  minimal Linux).
+
+## Future improvements
+
+- Testing with physical webcams on a range of Windows laptops, and tuning the gesture
+  thresholds and smoothing presets on recordings of real hands.
+- End-to-end latency measurement (a high-speed camera filming the hand and the screen).
+- World-anchored AR (tracking the scene so ink stays on objects when the camera moves).
+- Selecting, transforming and recolouring 3D strokes; layers in 3D; replay of the 3D scene.
+- Scaling, rotating and recolouring selections in 2D; two-finger touch gestures.
+- A corpus of real hand-drawn shapes for the shape recogniser.
+- Saving the undo history with the drawing.
+- Firefox and Safari verification, including timelapse MP4 in Safari.
 
 ## License
 

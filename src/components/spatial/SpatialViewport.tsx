@@ -1,3 +1,4 @@
+import { canvasFrames } from '../../perf/frameMonitor';
 import { useEffect, useRef, useState } from 'react';
 import { switchDrawingMode } from '../../app/drawingModeActions';
 import {
@@ -126,7 +127,7 @@ export function SpatialViewport() {
       }
     };
     canvas.addEventListener('webglcontextlost', onContextLost);
-    factory({ canvas, engine, store: spatialStore }).then(
+    factory({ canvas, engine, store: spatialStore, onFrame: canvasFrames.record }).then(
       (created) => {
         if (disposed) {
           created.dispose();

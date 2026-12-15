@@ -106,14 +106,44 @@ describe('settings', () => {
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
   });
 
-  it('shows the performance overlay when switched on', async () => {
+  it('shows the performance panel with defined, measured values', async () => {
     const { user } = setup();
     expect(screen.queryByRole('complementary', { name: 'Performance' })).not.toBeInTheDocument();
     const dialog = await openSettings(user);
-    await user.click(within(dialog).getByRole('switch', { name: /Performance overlay/ }));
-    expect(screen.getByRole('complementary', { name: 'Performance' })).toHaveTextContent(
-      'camera off',
-    );
+    await user.click(within(dialog).getByRole('switch', { name: /Performance panel/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Close settings' }));
+    const panel = screen.getByRole('complementary', { name: 'Performance' });
+    // Nothing measured yet: no camera, an idle canvas, an empty drawing.
+    const tracking = within(panel).getByRole('region', { name: 'Tracking' });
+    expect(within(tracking).getByText('Camera').nextElementSibling).toHaveTextContent('—');
+    const canvas = within(panel).getByRole('region', { name: 'Canvas' });
+    expect(within(canvas).getByText('Strokes').nextElementSibling).toHaveTextContent('0');
+    // Every metric explains how it is measured.
+    await user.click(within(panel).getByRole('button', { name: 'How each value is measured' }));
+    expect(within(panel).getByText(/Not end-to-end/)).toBeInTheDocument();
+    // Collapsing leaves a summary line; the choice is a saved setting.
+    await user.click(within(panel).getByRole('button', { name: /Performance/, expanded: true }));
+    expect(within(panel).queryByRole('region', { name: 'Tracking' })).not.toBeInTheDocument();
+    expect(useSettingsStore.getState().performancePanelExpanded).toBe(false);
+    // Shift+P hides and shows it.
+    await user.keyboard('{Shift>}P{/Shift}');
+    expect(screen.queryByRole('complementary', { name: 'Performance' })).not.toBeInTheDocument();
+    await user.keyboard('{Shift>}P{/Shift}');
+    expect(screen.getByRole('complementary', { name: 'Performance' })).toBeInTheDocument();
+  });
+
+  it('opens the rendering benchmark, which leaves the drawing alone', async () => {
+    const { user } = setup();
+    act(() => {
+      useSettingsStore.getState().setPerformanceOverlay(true);
+    });
+    const panel = screen.getByRole('complementary', { name: 'Performance' });
+    await user.click(within(panel).getByRole('button', { name: 'Rendering benchmark…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Rendering benchmark' });
+    expect(within(dialog).getByText(/your drawing is not touched/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Run benchmark' })).toBeEnabled();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Rendering benchmark' })).not.toBeInTheDocument();
   });
 
   it('resets settings after confirmation, keeping the camera choice', async () => {

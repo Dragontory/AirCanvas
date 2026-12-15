@@ -128,6 +128,43 @@ describe('HandTrackingSession: camera and tracker', () => {
     expect(metrics.captureToResultMs).toBeNull();
   });
 
+  it('times gesture processing and estimates processing latency at the next frame', async () => {
+    const environment = fakeTrackingEnvironment();
+    const frames: (() => void)[] = [];
+    const session = new HandTrackingSession({
+      ...environment.deps,
+      requestFrame: (callback) => {
+        frames.push(callback);
+      },
+    });
+    const context = { ...environment, session };
+    await session.startCamera();
+    await settle();
+    // Whatever reacts to a published frame (hand input, tool sessions) counts as gesture time.
+    session.frame.subscribe(() => {
+      context.advance(3);
+    });
+    context.frameSources.at(-1)!.emit(context.advance(33));
+    await settle();
+    let metrics = session.metrics();
+    expect(metrics.gestureMs).toEqual({ p50: 3, p95: 3 });
+    expect(metrics.latencyMs).toBeNull(); // waiting for the next animation frame
+    expect(frames).toHaveLength(1);
+    // A second result before that frame is not measured (one probe at a time).
+    context.frameSources.at(-1)!.emit(context.advance(33));
+    await settle();
+    expect(frames).toHaveLength(1);
+    context.advance(5);
+    frames.shift()!();
+    metrics = session.metrics();
+    // No capture time in this fake, so it is measured from the frame callback. The fake worker
+    // answers at once (0 ms before the result); the animation frame came 44 ms after the first
+    // result: its 3 ms of gestures, the next camera frame (33 + 3 ms), then 5 ms more.
+    expect(metrics.latencyFrom).toBe('frame');
+    expect(metrics.pipelineMs!.p50).toBe(0);
+    expect(metrics.latencyMs).toEqual({ p50: 44, p95: 44 });
+  });
+
   it('starts a fresh timing history when the tracker restarts', async () => {
     const context = await startLive();
     await frame(context);

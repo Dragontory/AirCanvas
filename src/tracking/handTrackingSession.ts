@@ -42,7 +42,7 @@ import { createLiveValue, type LiveValue } from '../state/liveValue';
 import { MODEL_INFO, trackerAssets } from './assets';
 import { DEFAULT_TRACKER_OPTIONS, type DelegatePreference, type TrackerOptions } from './protocol';
 import { RecordingPlayer, type FrameScheduler } from './recordingPlayer';
-import { RateMeter, RollingStats } from './stats';
+import { percentiles, RateMeter, RollingStats, type Percentiles } from './stats';
 import {
   INITIAL_TRACKER_STATE,
   TrackerClient,
@@ -154,10 +154,7 @@ export interface AnalyzedFrame {
   readonly control: HandControl | null;
 }
 
-export interface Percentiles {
-  readonly p50: number;
-  readonly p95: number;
-}
+export type { Percentiles } from './stats';
 
 export interface TrackingMetrics {
   readonly cameraFps: number;
@@ -165,6 +162,21 @@ export interface TrackingMetrics {
   readonly inferenceMs: Percentiles | null;
   readonly pipelineMs: Percentiles | null;
   readonly captureToResultMs: Percentiles | null;
+  /**
+   * Main-thread time to turn one tracker result into canvas actions: hand identity, hand model,
+   * cursor filters, gesture state machines, the two-hand coordinator, and everything that reacts
+   * to the published frame (hand input, tool sessions, stroke conditioning).
+   */
+  readonly gestureMs: Percentiles | null;
+  /**
+   * Estimated processing latency: camera capture (or, when the browser does not report capture
+   * times, the frame callback) until the first animation frame after the result was applied.
+   * Excludes the camera's exposure and driver buffering before capture, and compositing and
+   * display after that animation frame. See `docs/performance.md`.
+   */
+  readonly latencyMs: Percentiles | null;
+  /** What the latency is measured from: `capture` time or the `frame` callback; null if unknown. */
+  readonly latencyFrom: 'capture' | 'frame' | null;
   readonly cameraFrames: number;
   readonly processedFrames: number;
   /** Camera frames skipped because the tracker was still busy with the previous one. */
@@ -185,6 +197,11 @@ export interface HandTrackingSessionDependencies {
   readonly createBitmap?: (source: ImageBitmapSource) => Promise<ImageBitmap>;
   readonly now?: () => number;
   readonly playbackScheduler?: FrameScheduler;
+  /**
+   * Runs a callback at the next animation frame, for the latency estimate (defaults to
+   * `requestAnimationFrame`; without one, latency is not measured).
+   */
+  readonly requestFrame?: ((callback: () => void) => void) | null;
 }
 
 /** Hand model, gesture features and this frame's gesture for one tracked hand. */
@@ -202,12 +219,6 @@ export function analyzeTrackedHand(
     frame.imageHeight,
   );
   return { tracked, analysis, cursor, features, gesture: classifyGesture(features, thresholds) };
-}
-
-function percentiles(stats: RollingStats): Percentiles | null {
-  const p50 = stats.percentile(50);
-  const p95 = stats.percentile(95);
-  return p50 === null || p95 === null ? null : { p50, p95 };
 }
 
 function withoutStream(state: CameraState): Omit<CameraState, 'stream'> {
@@ -246,6 +257,12 @@ export class HandTrackingSession {
   private readonly inferenceStats = new RollingStats();
   private readonly pipelineStats = new RollingStats();
   private readonly captureStats = new RollingStats();
+  private readonly gestureStats = new RollingStats();
+  private readonly latencyStats = new RollingStats();
+  private latencyFrom: 'capture' | 'frame' | null = null;
+  /** A latency measurement waiting for the next animation frame (at most one at a time). */
+  private latencyProbe: { readonly resultAt: number; readonly before: number } | null = null;
+  private readonly requestFrame: ((callback: () => void) => void) | null;
   private cameraFrames = 0;
   private processedFrames = 0;
   private droppedFrames = 0;
@@ -255,6 +272,16 @@ export class HandTrackingSession {
   constructor(deps: HandTrackingSessionDependencies) {
     this.deps = deps;
     this.now = deps.now ?? (() => performance.now());
+    this.requestFrame =
+      deps.requestFrame !== undefined
+        ? deps.requestFrame
+        : typeof requestAnimationFrame === 'function'
+          ? (callback) => {
+              requestAnimationFrame(() => {
+                callback();
+              });
+            }
+          : null;
     this.store = createStore<TrackingState>()(() => ({
       camera: withoutStream(INITIAL_CAMERA_STATE),
       stream: null,
@@ -564,6 +591,9 @@ export class HandTrackingSession {
       inferenceMs: percentiles(this.inferenceStats),
       pipelineMs: percentiles(this.pipelineStats),
       captureToResultMs: percentiles(this.captureStats),
+      gestureMs: percentiles(this.gestureStats),
+      latencyMs: percentiles(this.latencyStats),
+      latencyFrom: this.latencyFrom,
       cameraFrames: this.cameraFrames,
       processedFrames: this.processedFrames,
       droppedFrames: this.droppedFrames,
@@ -664,8 +694,9 @@ export class HandTrackingSession {
     if (this.state.source !== 'camera') {
       return;
     }
+    const resultAt = this.now();
     this.processedFrames += 1;
-    this.resultRate.tick(this.now());
+    this.resultRate.tick(resultAt);
     this.inferenceStats.add(result.inferenceMs);
     this.pipelineStats.add(result.pipelineMs);
     if (result.captureToResultMs !== null) {
@@ -673,9 +704,39 @@ export class HandTrackingSession {
     }
     this.publish(result.frame, 'camera');
     this.recorder.add(result.frame);
+    this.probeLatency(resultAt, result);
+  }
+
+  /**
+   * Measures this result's latency at the next animation frame: the time already spent before
+   * the result arrived (from capture, or from the frame callback), plus the time from its
+   * arrival to that frame (gesture processing and waiting for the display's next frame).
+   * Sampled: while one measurement waits for its frame, further results are not measured.
+   */
+  private probeLatency(resultAt: number, result: TrackerResult): void {
+    if (this.requestFrame === null || this.latencyProbe !== null) {
+      return;
+    }
+    const fromCapture = result.captureToResultMs !== null;
+    this.latencyFrom = fromCapture ? 'capture' : 'frame';
+    const probe = { resultAt, before: result.captureToResultMs ?? result.pipelineMs };
+    this.latencyProbe = probe;
+    this.requestFrame(() => {
+      if (this.latencyProbe !== probe) {
+        return; // Timings were reset meanwhile.
+      }
+      this.latencyProbe = null;
+      this.latencyStats.add(probe.before + (this.now() - probe.resultAt));
+    });
   }
 
   private publish(frame: HandFrame, source: TrackingSource): void {
+    const startedAt = this.now();
+    this.analyse(frame, source);
+    this.gestureStats.add(this.now() - startedAt);
+  }
+
+  private analyse(frame: HandFrame, source: TrackingSource): void {
     const update = this.identity.update(frame);
     const cursors = this.cursors.update(
       update.hands,
@@ -724,6 +785,10 @@ export class HandTrackingSession {
     this.inferenceStats.reset();
     this.pipelineStats.reset();
     this.captureStats.reset();
+    this.gestureStats.reset();
+    this.latencyStats.reset();
+    this.latencyFrom = null;
+    this.latencyProbe = null;
   }
 
   private resetFrameState(): void {

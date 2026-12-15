@@ -9,6 +9,10 @@ npm run check         # typecheck + lint + format check + tests (the full local 
 npm run build         # typecheck + production build
 npm run bench:filters # regenerate docs/benchmarks/filter-benchmark.md (-- --check to verify)
 npm run bench:shapes  # regenerate docs/benchmarks/shape-recognition.md (-- --check to verify)
+npm run bench:cpu     # time the CPU hot paths, write docs/benchmarks/cpu-timing.md (-- --print)
+npm run lab:reference # regenerate lab/tests/data/reference.json (-- --check to verify)
+
+cd lab && pytest      # the optional Python lab (see lab/README.md); ruff check . && mypy
 ```
 
 ## Strategy
@@ -200,7 +204,7 @@ through the real pipeline: `<video>` → `ImageBitmap` → worker → MediaPipe 
   with palm facing +0.81 to +0.97.
 - **Delegates:** Auto detected SwiftShader and chose the CPU, and the panel said why. Measured
   inference p50/p95 of 69.6/75.3 ms on the CPU vs 556/2998 ms with the GPU forced (software
-  WebGL). See [computer-vision.md](computer-vision.md#measured-in-this-iteration-not-representative-of-real-hardware).
+  WebGL). See [computer-vision.md](computer-vision.md#measured-in-iteration-3-not-representative-of-real-hardware).
   These numbers describe this virtual environment only.
 - **Latest frame wins:** with inference slower than the camera, 60–80% of frames were dropped and
   counted, and the latency stayed bounded (frame → hands p95 79 ms on the CPU).
@@ -691,7 +695,7 @@ production build (`vite preview`); **33/33 passed on both**.
 Chromium 160 (Playwright build) with SwiftShader, 1440×860, driven by Playwright scripts outside the repository.
 **No physical webcam was used.** Two kinds of input stood in for one, reported separately:
 a **synthetic landmark recording** (generated hand poses played through the real tracking
-pipeline via Hand tracking → Playback) and **Chromium's fake camera**
+pipeline via Hand tracking → Recording → Play a recording…) and **Chromium's fake camera**
 (`--use-fake-device-for-media-stream`, a moving green test pattern that contains no hand).
 
 _Replay and timelapse_ (17/17 checks, final run):
@@ -766,9 +770,113 @@ _Settings and calibration_ (20/20 checks):
   `matchMedia`, not tried in a browser.
 - Windows browsers (this run used Chromium on WSL2; CI runs the unit tests on Windows).
 
+### Iteration 11 log
+
+**A. Automated tests (jsdom).** 926 tests pass (15 more than iteration 10):
+
+| File                                              | Tests | Covers                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------- | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/perf/perf.test.ts`                           |    10 | frame monitor rates and percentiles, the renderer's `onFrame` timing, metric definitions and formatting (dashes, "not reported", "idle"), Markdown reports, seeded benchmark drawings, the benchmark runner on small scenes with a stubbed clock and animation frames, cancellation |
+| `src/tracking/handTrackingSession.test.ts` (+1)   |    19 | gesture-processing time and the latency estimate at the next animation frame (exact values with a fake clock)                                                                                                                                                                       |
+| `src/app/App.settings.test.tsx` (+1, 1 rewritten) |    10 | the performance panel: dashes before measuring, stroke count, definitions, collapse remembered, `Shift+P`; the rendering benchmark dialog leaves the drawing alone                                                                                                                  |
+| `src/test/labReference.test.ts`                   |     2 | the Python lab's reference data is up to date with the TypeScript filters and hand measurements; the reference signal covers a dropout and a duplicate timestamp                                                                                                                    |
+| `src/hands/recording.test.ts` (+1)                |    12 | recordings extracted from video (`"source": "video"`) are accepted, unknown sources rejected                                                                                                                                                                                        |
+| `src/app/shortcuts.test.ts` (changed)             |    18 | `Shift+P` resolves to the performance panel                                                                                                                                                                                                                                         |
+
+`npm run check`, `npm run build`, and `npm run example`, `bench:filters`, `bench:shapes` and
+`lab:reference` with `-- --check` all pass. `npm run bench:cpu` checks that its synthetic hand
+workloads do what they should (two strokes drawn; the view moved by the two-hand pinch) before
+reporting times.
+
+**B. Python lab.** 45 tests pass with Python 3.14.4 on Linux (WSL2) with MediaPipe 1.4.0; without
+MediaPipe 39 pass and the 6 extraction tests skip. `ruff check`, `ruff format --check` and
+`mypy --strict` are clean. The filter ports match the TypeScript outputs to a relative 1e-9 over 12
+configurations; changing one constant (`ONE_EURO_DERIVATIVE_CUTOFF_HZ` 1.5 → 1.51) made two tests
+fail, so the comparison is not vacuous. Python extraction of MediaPipe's five test photos differs
+from the browser fixtures by at most 0.023 of the frame width or height. A 90-frame clip extracted
+by the lab played back in the app.
+
+**C. Real-browser verification.** Production build (`npm run build` + `vite preview`), headless
+Chromium 160 (Playwright build) with SwiftShader, driven by Playwright scripts outside the
+repository. **No physical webcam was used.** Inputs: Chromium's fake camera playing MediaPipe's
+`right_hands.jpg` photograph (two hands) as MJPEG, the default fake-camera test pattern, and
+synthetic landmark recordings played through the real pipeline (Hand tracking → Recording →
+Play a recording…).
+
+_Performance panel and benchmark_ (16/16 checks in each of three runs, two of them with a
+3-minute heap soak): hidden by default, `Shift+P` shows it; tracking values show "—" before the
+camera starts; stroke count and render time follow mouse drawing; with the fake camera, camera,
+hand-detection, inference, gesture and latency values all appear; the definitions list is
+shown; the rendering benchmark ran all four scenes and left the drawing unchanged; the panel and
+its collapsed state survived a reload; no console errors (MediaPipe's own "Created TensorFlow
+Lite XNNPACK delegate" INFO line excluded) and no requests to other hosts. Across the five runs
+recorded in [performance.md](performance.md): camera 30 fps, hand detection 10–15 fps,
+inference 54–70 ms median on the CPU delegate (chosen by Auto, as the app reported), estimated
+processing latency 73–96 ms median. Heap soaks: 7.2 → 7.7 MB with the camera only, 7.3 →
+8.6 MB while drawing 184 strokes. **Copy as Markdown** worked in the panel and the benchmark
+(clipboard read back). After the dialog fix below, a screenshot at 1440×860 showed the whole
+benchmark dialog, Close included.
+
+_Release smoke test_ (20/20 checks): three mouse strokes, undo and redo; autosave and reload
+restored the drawing and its name; PNG, transparent PNG, SVG (3 paths) and project (format 4)
+exports; a new drawing, then importing the exported project; a synthetic two-hand recording
+drew strokes, switched the colour to Coral through the radial menu, zoomed the canvas from 100%
+to 550% with an 11° turn, cleared with both palms and a thumbs up, and undid the clear from the
+menu; the fake camera started and both hands were tracked; AR mode showed the camera image, drew
+over it and exported a 679 KB camera-and-drawing PNG; no console errors; no requests to other
+hosts.
+
+_Earlier iterations' scripts, rerun on this build_: settings and calibration 20/20 (iteration
+10, with the performance panel's new label), 3D mode 27/27 (iteration 9), replay and timelapse
+17/17 (iteration 10).
+
+**D. Clean install.** The working tree, copied without `node_modules`, `dist`, the model and
+Git data, was set up from scratch with `scripts/setup.sh` (`npm ci`, model download with
+checksum), then `npm run check` (926 tests), `npm run build` and all `--check` scripts passed;
+`scripts/setup.sh --with-lab` created `lab/.venv` from the pinned requirements and the lab's
+checks passed; ESLint, Prettier and Vitest ignored the virtual environment.
+
+**E. Windows.** In a copy under the Windows temporary folder (removed afterwards; the WSL
+repository's `node_modules` was not touched): `scripts\setup.ps1` parses with Windows
+PowerShell 5.1 and its `-CheckOnly` mode reported the machine's state correctly. With the
+installed **Node 22.19.0, `npm ci` failed** (see the defects below); with a portable, checksum-
+verified **Node 22.24.0**, `setup.ps1` installed everything and downloaded the model,
+`npm run check` passed (926 tests) and `npm run build` succeeded. `vite preview` then served the
+app and the model on Windows, and **Windows Chrome** (headless, a throwaway profile) rendered
+the workspace ([screenshot](images/windows-launch-iteration-11.png)). Drawing, the camera and
+hand tracking were not exercised on Windows.
+
+**Defects found by these runs and fixed in this iteration:**
+
+- **A clean install failed on Node.js 22.19.** `package.json` declared `node >=22.12.0`, but
+  jsdom 31.3 (a test dependency) and its WHATWG packages require `^22.22.2 || ^24.15.0 ||
+  > =26.0.0`, and `.npmrc`sets`engine-strict`, so `npm ci`stopped with`EBADENGINE`. The
+declared range, both setup scripts (which now explain the problem before running `npm ci`)
+  > and the README now state the real requirement.
+- **The rendering benchmark's buttons were off screen** in an 860-pixel-high window once the
+  results appeared. The dialog now scrolls when needed and its preview canvas is limited to 40%
+  of the window height.
+- **The CPU benchmark's two-hand workload never zoomed** (both hands started pinched, so the
+  pinches were never formed); its sanity check caught this, and the sequence now starts with
+  open hands.
+- The message for a landmark recording opened as a drawing pointed to a "Hand tracking →
+  Playback" section that does not exist; it now names **Play a recording…** in Hand tracking →
+  Recording.
+
+**Not verified in this iteration:**
+
+- A physical webcam, a real GPU, and any browser on Windows beyond rendering the empty
+  workspace.
+- End-to-end latency, 3D-mode frame rates, memory over hours and in the worker.
+- Firefox and Safari.
+- The lab on Windows or macOS, and on a real video of a moving hand.
+- The CI workflow's new lab job (it runs when the workflow next runs on GitHub).
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main` and on pull requests:
 
 - **Static checks** (Ubuntu): `typecheck`, `lint`, `format:check`.
 - **Tests and build** on **Ubuntu and Windows**: Windows is the primary target platform.
+- **Python lab** on **Ubuntu and Windows** (Python 3.14): `ruff check`, `ruff format --check`,
+  `mypy` and the core `pytest` suite (the extraction tests skip without MediaPipe).

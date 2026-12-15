@@ -18,7 +18,14 @@ import {
 } from './tools';
 
 export type DialogId =
-  'clear-canvas' | 'shortcuts' | 'projects' | 'export' | 'replay' | 'settings' | 'calibration';
+  | 'clear-canvas'
+  | 'shortcuts'
+  | 'projects'
+  | 'export'
+  | 'replay'
+  | 'settings'
+  | 'calibration'
+  | 'benchmark';
 
 export type SidePanelTab = 'properties' | 'layers' | 'tracking';
 

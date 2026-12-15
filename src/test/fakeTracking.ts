@@ -131,6 +131,8 @@ export function fakeTrackingEnvironment() {
         Promise.resolve({ width: 1280, height: 720, close: () => {} } as unknown as ImageBitmap),
       origin: 'http://localhost:5173',
       now: () => clock,
+      // Latency is measured only where a test supplies an animation-frame scheduler.
+      requestFrame: null,
     },
   };
 }
